@@ -128,6 +128,27 @@ let _ = ptr.resolve_mut(mut doc) { mut slot => slot = json_patch.JsonValue.from_
 - **Large-object long escaped token lookup:** On `JsonObject`s that have promoted past 64 keys into `std.BTreeMap<str, JsonValue>`, resolving a pointer segment that contains `~0`/`~1` escapes AND exceeds Blood's 23-byte inline string length allocates one decoded key string for B-tree lookup; unescaped tokens of any length, escaped tokens <= 23 bytes, and all lookups on `<= 64`-key objects perform zero heap allocations.
 - **Arbitrary-precision numbers:** Like default `serde_json` (without `arbitrary_precision`), JSON numbers use exact 64-bit `Uint(u64)` / `Int(i64)` / finite IEEE-754 `Float(f64)`.
 
+<!-- blood-libs:benchmarks:start -->
+## Benchmarks (Blood `v0.0.26` / pkg `v0.1.0` vs Rust `1.101`)
+
+Measured on Linux x86_64 (AMD Ryzen 9 9950X3D, Ubuntu 24.04 Docker, Clang 18.1.3, LLD/`wasm-ld` 18.1.3, `rustc 1.101.0`, Node.js v22.24.0 V8, `wasm-opt` 108, `gzip -9 -n`) against `json-patch` 6.0.0 using identical fixtures, identical FNV-1a 64-bit output checksums (`13619724068612278080`), ABBA interleaving, and `5×` liveness gates. Full harness and all 330 libraries: [`Blood-Libs/benchmarks`](https://github.com/Blood-Libs/benchmarks).
+
+**Workload:** 324-json-patch Benchmark Workload (RFC 6902 Patch + Atomic Rollback + RFC 7396 Merge + Structural Diff)
+
+| Metric | Blood `v0.0.26` (`0 unsafe`) | Rust `1.101` (`lto=fat`) | Comparison |
+|---|---:|---:|---|
+| **Native x86_64 speed** (median, 15 ABBA) | 1.183 ms/call | 1.855 ms/call | **Blood 1.57× faster** |
+| **Native Peak RSS** (`/usr/bin/time -v`) | 2700 KiB | 3388 KiB | -20% |
+| **Native ELF binary** (stripped release) | 300.1 KiB | 450.5 KiB | -33% |
+| **Release build time** (cold) | 2.9s | 12.1s | 4.2× faster Blood build |
+| **WASM32 speed** (Node V8, 0 host imports) | 1.745 ms/call | 2.345 ms/call | **Blood 1.34× faster** |
+| **WASM32 `speed` size** (raw / `gzip -9 -n`) | 182.9 KiB / **72.5 KiB** | 194.4 KiB / 75.1 KiB | -3% gzip |
+| **WASM32 `size + wasm-opt -Oz`** (raw / gz) | 128.4 KiB / **59.8 KiB** | 132.2 KiB / 55.1 KiB | +8% gzip |
+| **Native LLVM test suite** (`--engine native`) | `ok listed=0 picked=50 executed=50 passed=50 failed=0 skipped=0 refused=0` (1.75s) | — | 0 failed, 0 refused |
+
+> **Honest note:** **Blood is 1.57× faster natively** (`1.183 ms` vs `1.855 ms`) and **Blood is 1.34× faster in WASM32** (+8% `Oz` gz), with `0 unsafe`, `caps: []`, -33% native ELF, and -20% Peak RSS.
+<!-- blood-libs:benchmarks:end -->
+
 ## Credits & License
 
 - Licensed under the **MIT License** (see [`LICENSE`](LICENSE)).
