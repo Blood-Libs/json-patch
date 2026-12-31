@@ -1,0 +1,374 @@
+/// Self-contained RFC 8259 JSON parser and deterministic canonical serializer for [[JsonValue]].
+/// - Uses Blood `std.json.skip_ws`, `std.json.get_str` (SIMD string scanning + full UTF-16
+///   surrogate & UTF-8 validation), `std.num.parse_f64_bytes`, `std.json.push_str`, and
+///   `std.json.put_f64` (exact `serde_json` `zmij` shortest float representation).
+/// - Serializes object keys in strict ascending UTF-8 lexicographical order matching `serde_json`.
+namespace json_patch
+
+/// Maximum JSON container nesting depth (matches `serde_json`'s default limit of `128`).
+pub const MAX_JSON_DEPTH: u64 = 128u64
+
+/// Write a finite `f64` to `out` matching `serde_json`'s exact `zmij` formatting.
+pub fn push_json_f64(mut out: std.bytes.Bytes, x: f64) {
+    let tmp: [u8; 32] = [0u8; 32]
+    let at: u64 = 0u64
+    std.json.put_f64(mut tmp, mut at, x)
+    out.push_bytes(tmp[0u64..at])
+}
+
+/// Parse one complete RFC 8259 JSON document from UTF-8 bytes into [[JsonValue]].
+pub fn parse_json_bytes(bytes: [u8]) -> JsonValue fails { JsonError } {
+    let at: u64 = std.json.skip_ws(bytes, 0u64)
+    if at >= bytes.len() {
+        fail JsonError.new(.UnexpectedEof, at, "unexpected end of JSON input")
+    }
+    let val: JsonValue = parse_value_at(bytes, mut at, 0u64)?
+    let tail: u64 = std.json.skip_ws(bytes, at)
+    if tail < bytes.len() {
+        fail JsonError.new(.TrailingData, tail, "trailing characters after JSON value")
+    }
+    val
+}
+
+/// Parse one complete RFC 8259 JSON document from a string into [[JsonValue]].
+@inline
+pub fn parse_json(text: str) -> JsonValue fails { JsonError } {
+    parse_json_bytes(text)?
+}
+
+/// Convenience constructor: parse [[JsonValue]] from text.
+@inline
+pub fn JsonValue.parse(text: str) -> JsonValue fails { JsonError } {
+    parse_json_bytes(text)?
+}
+
+/// Convenience constructor: parse [[JsonValue]] from UTF-8 bytes.
+@inline
+pub fn JsonValue.parse_bytes(bytes: [u8]) -> JsonValue fails { JsonError } {
+    parse_json_bytes(bytes)?
+}
+
+/// Parse a JSON value starting at `at` (which may have leading whitespace).
+priv fn parse_value_at(bytes: [u8], mut at: u64, depth: u64) -> JsonValue fails { JsonError } {
+    let n: u64 = bytes.len()
+    let p: u64 = std.json.skip_ws(bytes, at)
+    if p >= n {
+        fail JsonError.new(.UnexpectedEof, p, "expected JSON value")
+    }
+    let c: u8 = bytes[p]
+    if c == '"' {
+        at = p
+        let s: str = parse_json_str(bytes, mut at)?
+        return .Str(move s)
+    }
+    if c == '{' {
+        if depth >= MAX_JSON_DEPTH {
+            fail JsonError.new(.MaxDepthExceeded, p, "JSON nesting depth exceeded")
+        }
+        at = p
+        return parse_object_at(bytes, mut at, depth + 1u64)?
+    }
+    if c == '[' {
+        if depth >= MAX_JSON_DEPTH {
+            fail JsonError.new(.MaxDepthExceeded, p, "JSON nesting depth exceeded")
+        }
+        at = p
+        return parse_array_at(bytes, mut at, depth + 1u64)?
+    }
+    if c == 't' {
+        if p + 4u64 <= n && bytes[p + 1u64] == 'r' && bytes[p + 2u64] == 'u' && bytes[p + 3u64] == 'e' {
+            at = p + 4u64
+            return .Bool(true)
+        }
+        fail JsonError.new(.Syntax, p, "expected 'true'")
+    }
+    if c == 'f' {
+        if p + 5u64 <= n && bytes[p + 1u64] == 'a' && bytes[p + 2u64] == 'l' && bytes[p + 3u64] == 's' && bytes[p + 4u64] == 'e' {
+            at = p + 5u64
+            return .Bool(false)
+        }
+        fail JsonError.new(.Syntax, p, "expected 'false'")
+    }
+    if c == 'n' {
+        if p + 4u64 <= n && bytes[p + 1u64] == 'u' && bytes[p + 2u64] == 'l' && bytes[p + 3u64] == 'l' {
+            at = p + 4u64
+            return .Null
+        }
+        fail JsonError.new(.Syntax, p, "expected 'null'")
+    }
+    if c == '-' || (c >= '0' && c <= '9') {
+        at = p
+        return parse_number_at(bytes, mut at)?
+    }
+    fail JsonError.new(.Syntax, p, "unexpected character in JSON value")
+}
+
+@inline
+priv fn parse_json_str(bytes: [u8], mut at: u64) -> str fails { JsonError } {
+    let start: u64 = at
+    let .Some(span) = std.json.scan_string_span(bytes, start, .Reject) else {
+        fail JsonError.new(.InvalidString, start, "invalid JSON string")
+    }
+    if !span.has_escape {
+        at = span.end
+        return try {
+            std.text.from_utf8_slice(bytes[start + 1u64..span.end - 1u64])?
+        } catch {
+            std.Malformed { at: bad } => fail JsonError.new(.InvalidString, start + 1u64 + bad, "invalid UTF-8 in JSON string"),
+        }
+    }
+    try {
+        std.json.get_str(bytes, mut at)?
+    } catch {
+        std.json.Bad { at: err_at, expected, .. } => fail JsonError.new(.InvalidString, err_at, expected),
+    }
+}
+
+priv fn parse_array_at(bytes: [u8], mut at: u64, depth: u64) -> JsonValue fails { JsonError } {
+    let n: u64 = bytes.len()
+    let p: u64 = std.json.skip_ws(bytes, at + 1u64)
+    if p >= n {
+        fail JsonError.new(.UnexpectedEof, p, "unclosed JSON array")
+    }
+    if bytes[p] == ']' {
+        at = p + 1u64
+        return .Array([])
+    }
+    let items: Vec<JsonValue> = Vec.with_capacity<JsonValue>(4u64)
+    at = p
+    loop {
+        let elem: JsonValue = parse_value_at(bytes, mut at, depth)?
+        items.push(move elem)
+        let sep: u64 = std.json.skip_ws(bytes, at)
+        if sep >= n {
+            fail JsonError.new(.UnexpectedEof, sep, "unclosed JSON array")
+        }
+        let c: u8 = bytes[sep]
+        if c == ',' {
+            at = sep + 1u64
+            continue
+        }
+        if c == ']' {
+            at = sep + 1u64
+            break
+        }
+        fail JsonError.new(.Syntax, sep, "expected ',' or ']' in JSON array")
+    }
+    .Array(move items)
+}
+
+priv fn parse_object_at(bytes: [u8], mut at: u64, depth: u64) -> JsonValue fails { JsonError } {
+    let n: u64 = bytes.len()
+    let p: u64 = std.json.skip_ws(bytes, at + 1u64)
+    if p >= n {
+        fail JsonError.new(.UnexpectedEof, p, "unclosed JSON object")
+    }
+    if bytes[p] == '}' {
+        at = p + 1u64
+        return .Object(JsonObject.new())
+    }
+    let obj: JsonObject = JsonObject.new()
+    at = p
+    loop {
+        let kpos: u64 = std.json.skip_ws(bytes, at)
+        if kpos >= n {
+            fail JsonError.new(.UnexpectedEof, kpos, "expected object key")
+        }
+        if bytes[kpos] != '"' {
+            fail JsonError.new(.Syntax, kpos, "expected string key in JSON object")
+        }
+        at = kpos
+        let key: str = parse_json_str(bytes, mut at)?
+        let colon: u64 = std.json.skip_ws(bytes, at)
+        if colon >= n || bytes[colon] != ':' {
+            fail JsonError.new(.Syntax, colon, "expected ':' after object key")
+        }
+        at = colon + 1u64
+        let val: JsonValue = parse_value_at(bytes, mut at, depth)?
+        let _ = obj.insert(move key, move val)
+        let sep: u64 = std.json.skip_ws(bytes, at)
+        if sep >= n {
+            fail JsonError.new(.UnexpectedEof, sep, "unclosed JSON object")
+        }
+        let c: u8 = bytes[sep]
+        if c == ',' {
+            at = sep + 1u64
+            continue
+        }
+        if c == '}' {
+            at = sep + 1u64
+            break
+        }
+        fail JsonError.new(.Syntax, sep, "expected ',' or '}' in JSON object")
+    }
+    .Object(move obj)
+}
+
+/// Strictly scan and classify one RFC 8259 JSON number starting at `at`.
+/// Matches `serde_json`'s number classification:
+/// - `0` or positive integer fitting in `u64` -> `JsonNumber.Uint`
+/// - negative integer `-1..-2^63` fitting in `i64` -> `JsonNumber.Int`
+/// - `-0`, fractional, exponent, or int overflowing 64-bit -> finite `JsonNumber.Float`
+priv fn parse_number_at(bytes: [u8], mut at: u64) -> JsonValue fails { JsonError } {
+    let n: u64 = bytes.len()
+    let start: u64 = at
+    let i: u64 = start
+    let neg: bool = false
+    if i < n && bytes[i] == '-' {
+        neg = true
+        i += 1u64
+    }
+    if i >= n {
+        fail JsonError.new(.InvalidNumber, i, "expected digit after '-'")
+    }
+    let first: u8 = bytes[i]
+    if first == '0' {
+        i += 1u64
+        // RFC 8259 forbids leading zeros like `01` or `-01`.
+        if i < n && bytes[i] >= '0' && bytes[i] <= '9' {
+            fail JsonError.new(.InvalidNumber, i, "leading zero in JSON number")
+        }
+    } else if first >= '1' && first <= '9' {
+        i += 1u64
+        while i < n && bytes[i] >= '0' && bytes[i] <= '9' {
+            i += 1u64
+        }
+    } else {
+        fail JsonError.new(.InvalidNumber, i, "expected digit in JSON number")
+    }
+
+    let is_float: bool = false
+    if i < n && bytes[i] == '.' {
+        is_float = true
+        i += 1u64
+        let frac_start: u64 = i
+        while i < n && bytes[i] >= '0' && bytes[i] <= '9' {
+            i += 1u64
+        }
+        if i == frac_start {
+            fail JsonError.new(.InvalidNumber, i, "expected digit after decimal point")
+        }
+    }
+
+    if i < n && (bytes[i] == 'e' || bytes[i] == 'E') {
+        is_float = true
+        i += 1u64
+        if i < n && (bytes[i] == '+' || bytes[i] == '-') {
+            i += 1u64
+        }
+        let exp_start: u64 = i
+        while i < n && bytes[i] >= '0' && bytes[i] <= '9' {
+            i += 1u64
+        }
+        if i == exp_start {
+            fail JsonError.new(.InvalidNumber, i, "expected digit in exponent")
+        }
+    }
+
+    let end: u64 = i
+    at = end
+    let slice: [u8] = bytes[start..end]
+
+    if !is_float {
+        if !neg {
+            // Fast inline unsigned integer parse.
+            let acc: u64 = 0u64
+            let overflow: bool = false
+            let k: u64 = start
+            while k < end {
+                let d: u64 = (bytes[k] - '0').to_u64()
+                let next_ok: Option<u64> = try {
+                    let m: u64 = acc.checked_mul(10u64)?
+                    .Some(m.checked_add(d)?)
+                } catch {
+                    std.Overflow { .. } => .None,
+                }
+                match next_ok {
+                    .Some(v) => { acc = v },
+                    .None => {
+                        overflow = true
+                        break
+                    },
+                }
+                k += 1u64
+            }
+            if !overflow {
+                return .Number(.Uint(acc))
+            }
+        } else {
+            // `-0` parses as `Float(-0.0)` matching `serde_json`.
+            if end == start + 2u64 && bytes[start + 1u64] == '0' {
+                return .Number(.Float(-0.0f64))
+            }
+            let neg_ok: Option<i64> = try {
+                .Some(std.num.parse_i64_bytes(slice)?)
+            } catch {
+                std.Malformed { .. } | std.Overflow { .. } => .None,
+            }
+            if neg_ok is .Some(iv) {
+                return .Number(.Int(iv))
+            }
+        }
+    }
+
+    // Float or 64-bit integer overflow: parse as finite f64.
+    let f: f64 = try {
+        std.num.parse_f64_bytes(slice)?
+    } catch {
+        std.Malformed { .. } => fail JsonError.new(.InvalidNumber, start, "invalid JSON number"),
+    }
+    if !std.f64.is_finite(f) {
+        fail JsonError.new(.InvalidNumber, start, "JSON number out of f64 range")
+    }
+    .Number(.Float(f))
+}
+
+// --- Canonical Compact RFC 8259 Serializer (Sorted Keys, Matching `serde_json`) ---
+
+/// Append compact canonical RFC 8259 JSON encoding of `v` into `out` (reusable buffer).
+pub fn JsonValue.write_json_into(v: JsonValue, mut out: std.bytes.Bytes) {
+    match v {
+        .Null => out.push_str("null"),
+        .Bool(b) => if b { out.push_str("true") } else { out.push_str("false") },
+        .Number(n) => match n {
+            .Uint(u) => out.push_u64(u),
+            .Int(i) => out.push_i64(i),
+            .Float(f) => push_json_f64(mut out, f),
+        },
+        .Str(s) => std.json.push_str(mut out, s),
+        .Array(xs) => {
+            out.push_byte('[')
+            let n: u64 = xs.len()
+            let i: u64 = 0u64
+            while i < n {
+                if i > 0u64 {
+                    out.push_byte(',')
+                }
+                xs[i].write_json_into(mut out)
+                i += 1u64
+            }
+            out.push_byte(']')
+        },
+        .Object(obj) => {
+            out.push_byte('{')
+            let first: bool = true
+            obj.for_each { k, val =>
+                if !first {
+                    out.push_byte(',')
+                }
+                first = false
+                std.json.push_str(mut out, k)
+                out.push_byte(':')
+                val.write_json_into(mut out)
+            }
+            out.push_byte('}')
+        },
+    }
+}
+
+/// Serialize `v` to a compact canonical RFC 8259 JSON string (ascending sorted object keys).
+pub fn JsonValue.to_json_string(v: JsonValue) -> str {
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(64u64)
+    v.write_json_into(mut out)
+    out.into_str() ?? ""
+}

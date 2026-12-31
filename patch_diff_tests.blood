@@ -1,0 +1,551 @@
+/// Upstream `json-patch 6.0.0` unit tests, transactional rollback proofs,
+/// large-object BTreeMap promotion tests, RFC 6902 numeric equality boundaries,
+/// `resolve_mut`, and RFC 8259 parser/serializer edge cases.
+namespace json_patch
+
+// ===========================================================================
+// Upstream `json-patch 6.0.0` (`src/diff.rs` + `src/lib.rs`) Unit Tests
+// ===========================================================================
+
+test "upstream_lib_doc_example_patch" {
+    let doc: JsonValue = parse_json("[{\"name\":\"Andrew\"},{\"name\":\"Maxim\"}]")?
+    let p: Patch = Patch.parse("""
+    [
+        {"op": "test", "path": "/0/name", "value": "Andrew"},
+        {"op": "add", "path": "/0/happy", "value": true}
+    ]
+    """)?
+    patch(mut doc, p)?
+    assert doc == parse_json("[{\"name\":\"Andrew\",\"happy\":true},{\"name\":\"Maxim\"}]")?
+}
+
+test "upstream_diff_doc_example" {
+    let left: JsonValue = parse_json("""
+    {
+        "title": "Goodbye!",
+        "author": {
+            "givenName": "John",
+            "familyName": "Doe"
+        },
+        "tags": ["example", "sample"],
+        "content": "This will be unchanged"
+    }
+    """)?
+    let right: JsonValue = parse_json("""
+    {
+        "title": "Hello!",
+        "author": {
+            "givenName": "John"
+        },
+        "tags": ["example"],
+        "content": "This will be unchanged",
+        "phoneNumber": "+01-123-456-7890"
+    }
+    """)?
+    let p: Patch = diff(left, right)
+    // Exact sorted-key order matching `serde_json` BTreeMap + `json-patch 6.0.0` diff.rs:
+    // right keys sorted: author, content, phoneNumber, tags, title
+    assert p == Patch.parse("""
+    [
+        {"op": "remove", "path": "/author/familyName"},
+        {"op": "add", "path": "/phoneNumber", "value": "+01-123-456-7890"},
+        {"op": "remove", "path": "/tags/1"},
+        {"op": "replace", "path": "/title", "value": "Hello!"}
+    ]
+    """)?
+    let doc: JsonValue = left.clone()
+    patch(mut doc, p)?
+    assert doc == right
+}
+
+test "upstream_diff_replace_all" {
+    let left: JsonValue = parse_json("{\"title\": \"Hello!\"}")?
+    let p: Patch = diff(left, .Null)
+    assert p == Patch.parse("[{\"op\": \"replace\", \"path\": \"\", \"value\": null}]")?
+    patch(mut left, p)?
+    assert left == .Null
+}
+
+test "upstream_diff_empty_key" {
+    let left: JsonValue = parse_json("{\"title\": \"Something\", \"\": \"Hello!\"}")?
+    let right: JsonValue = parse_json("{\"title\": \"Something\", \"\": \"Bye!\"}")?
+    let p: Patch = diff(left, right)
+    assert p == Patch.parse("[{\"op\": \"replace\", \"path\": \"/\", \"value\": \"Bye!\"}]")?
+    patch(mut left, p)?
+    assert left == right
+}
+
+test "upstream_diff_add_all" {
+    let right: JsonValue = parse_json("{\"title\": \"Hello!\"}")?
+    let p: Patch = diff(.Null, right)
+    assert p == Patch.parse("[{\"op\": \"replace\", \"path\": \"\", \"value\": {\"title\": \"Hello!\"}}]")?
+    let left: JsonValue = .Null
+    patch(mut left, p)?
+    assert left == right
+}
+
+test "upstream_diff_remove_all" {
+    let left: JsonValue = parse_json("[\"hello\", \"bye\"]")?
+    let right: JsonValue = parse_json("[]")?
+    let p: Patch = diff(left, right)
+    assert p == Patch.parse("[{\"op\": \"remove\", \"path\": \"/0\"},{\"op\": \"remove\", \"path\": \"/0\"}]")?
+    patch(mut left, p)?
+    assert left == right
+}
+
+test "upstream_diff_remove_tail" {
+    let left: JsonValue = parse_json("[\"hello\", \"bye\", \"hi\"]")?
+    let right: JsonValue = parse_json("[\"hello\"]")?
+    let p: Patch = diff(left, right)
+    assert p == Patch.parse("[{\"op\": \"remove\", \"path\": \"/1\"},{\"op\": \"remove\", \"path\": \"/1\"}]")?
+    patch(mut left, p)?
+    assert left == right
+}
+
+test "upstream_diff_add_tail" {
+    let left: JsonValue = parse_json("[\"hello\"]")?
+    let right: JsonValue = parse_json("[\"hello\", \"bye\", \"hi\"]")?
+    let p: Patch = diff(left, right)
+    assert p == Patch.parse("[{\"op\": \"add\", \"path\": \"/1\", \"value\": \"bye\"},{\"op\": \"add\", \"path\": \"/2\", \"value\": \"hi\"}]")?
+    patch(mut left, p)?
+    assert left == right
+}
+
+test "upstream_diff_replace_object" {
+    let left: JsonValue = parse_json("[\"hello\", \"bye\"]")?
+    let right: JsonValue = parse_json("{\"hello\": \"bye\"}")?
+    let p: Patch = diff(left, right)
+    assert p == Patch.parse("[{\"op\": \"replace\", \"path\": \"\", \"value\": {\"hello\": \"bye\"}}]")?
+    patch(mut left, p)?
+    assert left == right
+}
+
+test "upstream_diff_escape_json_keys" {
+    let left: JsonValue = parse_json("{\"/slashed/path/with/~\": 1}")?
+    let right: JsonValue = parse_json("{\"/slashed/path/with/~\": 2}")?
+    let p: Patch = diff(left, right)
+    assert p == Patch.parse("[{\"op\": \"replace\", \"path\": \"/~1slashed~1path~1with~1~0\", \"value\": 2}]")?
+    patch(mut left, p)?
+    assert left == right
+}
+
+test "upstream_diff_replace_object_array_and_back" {
+    let left1: JsonValue = parse_json("{\"style\": {\"ref\": {\"name\": \"name\"}}}")?
+    let right1: JsonValue = parse_json("{\"style\": [{\"ref\": {\"hello\": \"hello\"}}]}")?
+    let p1: Patch = diff(left1, right1)
+    assert p1 == Patch.parse("[{\"op\": \"replace\", \"path\": \"/style\", \"value\": [{\"ref\": {\"hello\": \"hello\"}}]}]")?
+    patch(mut left1, p1)?
+    assert left1 == right1
+
+    let left2: JsonValue = parse_json("{\"style\": [{\"ref\": {\"hello\": \"hello\"}}]}")?
+    let right2: JsonValue = parse_json("{\"style\": {\"ref\": {\"name\": \"name\"}}}")?
+    let p2: Patch = diff(left2, right2)
+    assert p2 == Patch.parse("[{\"op\": \"replace\", \"path\": \"/style\", \"value\": {\"ref\": {\"name\": \"name\"}}}]")?
+    patch(mut left2, p2)?
+    assert left2 == right2
+}
+
+test "upstream_diff_remove_and_add_keys" {
+    let left1: JsonValue = parse_json("{\"first\": 1, \"second\": 2, \"third\": 3}")?
+    let right1: JsonValue = parse_json("{\"first\": 1, \"second\": 2}")?
+    let p1: Patch = diff(left1, right1)
+    assert p1 == Patch.parse("[{\"op\": \"remove\", \"path\": \"/third\"}]")?
+    patch(mut left1, p1)?
+    assert left1 == right1
+
+    let left2: JsonValue = parse_json("{\"first\": 1, \"second\": 2}")?
+    let right2: JsonValue = parse_json("{\"first\": 1, \"second\": 2, \"third\": 3}")?
+    let p2: Patch = diff(left2, right2)
+    assert p2 == Patch.parse("[{\"op\": \"add\", \"path\": \"/third\", \"value\": 3}]")?
+    patch(mut left2, p2)?
+    assert left2 == right2
+}
+
+// ===========================================================================
+// Atomic Rollback (`patch`) vs Partial Mutation (`patch_unsafe`)
+// ===========================================================================
+
+test "atomic_rollback_all_op_types_including_tricky_moves_and_dash" {
+    let orig: JsonValue = parse_json("""
+    {
+        "a": {"b": 42, "keep": "yes"},
+        "arr": [10, 20, 30],
+        "nested": {"x": 1, "y": 2},
+        "target": "old"
+    }
+    """)?
+    let doc: JsonValue = orig.clone()
+
+    // Execute all 6 op types + tricky undo transitions, then fail on final `test`.
+    let p: Patch = Patch.parse("""
+    [
+        {"op": "add", "path": "/added", "value": {"k": [1, 2]}},
+        {"op": "add", "path": "/target", "value": "overwritten"},
+        {"op": "add", "path": "/arr/-", "value": 40},
+        {"op": "add", "path": "/arr/1", "value": 15},
+        {"op": "remove", "path": "/nested/x"},
+        {"op": "remove", "path": "/arr/2"},
+        {"op": "replace", "path": "/a/keep", "value": "changed"},
+        {"op": "copy", "from": "/a", "path": "/copied"},
+        {"op": "copy", "from": "/arr/0", "path": "/arr/-"},
+        {"op": "move", "from": "/arr/0", "path": "/arr/-"},
+        {"op": "move", "from": "/a/b", "path": "/a"},
+        {"op": "move", "from": "/target", "path": "/target"},
+        {"op": "move", "from": "/a", "path": ""},
+        {"op": "test", "path": "", "value": 99999}
+    ]
+    """)?
+
+    let failed: Option<PatchError> = try {
+        patch(mut doc, p)?
+        .None
+    } catch {
+        err => .Some(err),
+    }
+    let .Some(pe) = failed else { assert false }
+    assert pe.operation == 13u64
+    assert pe.kind == .TestFailed
+    assert pe.format() == "operation '/13' failed at path '': value did not match"
+    assert doc == orig
+
+    // Contrast: `patch_unsafe` leaves earlier mutations applied when op 13 fails.
+    let unsafe_doc: JsonValue = orig.clone()
+    let unsafe_failed: bool = try {
+        patch_unsafe(mut unsafe_doc, p)?
+        false
+    } catch {
+        PatchError { kind, .. } => kind == .TestFailed,
+    }
+    assert unsafe_failed
+    assert unsafe_doc == JsonValue.from_u64(42u64)
+}
+
+test "atomic_rollback_move_into_root_and_failed_move_destination" {
+    let orig: JsonValue = parse_json("{\"a\": {\"x\": 1}, \"b\": [1, 2]}")?
+    let doc: JsonValue = orig.clone()
+
+    // Move `/a/x` into missing `/missing/child` must restore `/a/x` AND roll back prior add.
+    let p: Patch = Patch.parse("""
+    [
+        {"op": "add", "path": "/b/-", "value": 3},
+        {"op": "move", "from": "/a/x", "path": "/missing/child"}
+    ]
+    """)?
+    let err_kind: Option<PatchErrorKind> = try {
+        patch(mut doc, p)?
+        .None
+    } catch {
+        PatchError { kind, operation, .. } => {
+            assert operation == 1u64
+            .Some(kind)
+        },
+    }
+    assert err_kind == .Some(.InvalidPointer)
+    assert doc == orig
+}
+
+test "move_prefix_rejection_and_sibling_and_self_move" {
+    let doc: JsonValue = parse_json("{\"a\": {\"b\": 1}, \"ab\": 2}")?
+    let orig: JsonValue = doc.clone()
+
+    // Moving `/a` into `/a/b` -> CannotMoveInsideItself
+    let p_self_child: Patch = Patch.parse("[{\"op\": \"move\", \"from\": \"/a\", \"path\": \"/a/b\"}]")?
+    let k1: Option<PatchErrorKind> = try {
+        patch(mut doc, p_self_child)?
+        .None
+    } catch {
+        PatchError { kind, .. } => .Some(kind),
+    }
+    assert k1 == .Some(.CannotMoveInsideItself)
+    assert doc == orig
+
+    // Moving root `""` into `"/a"` -> CannotMoveInsideItself
+    let p_root_child: Patch = Patch.parse("[{\"op\": \"move\", \"from\": \"\", \"path\": \"/a\"}]")?
+    let k2: Option<PatchErrorKind> = try {
+        patch(mut doc, p_root_child)?
+        .None
+    } catch {
+        PatchError { kind, .. } => .Some(kind),
+    }
+    assert k2 == .Some(.CannotMoveInsideItself)
+
+    // Moving root `""` to `""` -> valid no-op!
+    let p_root_self: Patch = Patch.parse("[{\"op\": \"move\", \"from\": \"\", \"path\": \"\"}]")?
+    patch(mut doc, p_root_self)?
+    assert doc == orig
+
+    // Moving missing `/nope` to `/nope` -> InvalidFromPointer
+    let p_missing_self: Patch = Patch.parse("[{\"op\": \"move\", \"from\": \"/nope\", \"path\": \"/nope\"}]")?
+    let k3: Option<PatchErrorKind> = try {
+        patch(mut doc, p_missing_self)?
+        .None
+    } catch {
+        PatchError { kind, .. } => .Some(kind),
+    }
+    assert k3 == .Some(.InvalidFromPointer)
+
+    // Moving `/a` to `/ab` (NOT a child prefix!) -> succeeds
+    let p_sibling: Patch = Patch.parse("[{\"op\": \"move\", \"from\": \"/a\", \"path\": \"/ab\"}]")?
+    patch(mut doc, p_sibling)?
+    assert doc == parse_json("{\"ab\": {\"b\": 1}}")?
+}
+
+test "root_add_replace_remove_semantics" {
+    let doc: JsonValue = parse_json("{\"old\": 1}")?
+
+    // Add at root replaces whole document
+    patch(mut doc, Patch.parse("[{\"op\": \"add\", \"path\": \"\", \"value\": [1, 2]}]")?)?
+    assert doc == parse_json("[1, 2]")?
+
+    // Replace at root replaces whole document
+    patch(mut doc, Patch.parse("[{\"op\": \"replace\", \"path\": \"\", \"value\": \"replaced\"}]")?)?
+    assert doc == JsonValue.str("replaced")
+
+    // Remove at root fails InvalidPointer
+    let rm_p: Patch = Patch.parse("[{\"op\": \"remove\", \"path\": \"\"}]")?
+    let rm_failed: bool = try {
+        patch(mut doc, rm_p)?
+        false
+    } catch {
+        PatchError { kind, .. } => kind == .InvalidPointer,
+    }
+    assert rm_failed
+    assert doc == JsonValue.str("replaced")
+}
+
+// ===========================================================================
+// RFC 6902 Numeric Equality Boundaries (`test` & `JsonValue.json_eq`)
+// ===========================================================================
+
+test "rfc6902_numeric_equality_exact_boundaries" {
+    // 1 == 1.0, 0 == 0.0, 0 == -0.0, -5 == -5.0
+    assert JsonValue.json_eq(parse_json("1")?, parse_json("1.0")?)
+    assert JsonValue.json_eq(parse_json("0")?, parse_json("0.0")?)
+    assert JsonValue.json_eq(parse_json("0")?, parse_json("-0")?)
+    assert JsonValue.json_eq(parse_json("0")?, parse_json("-0.0")?)
+    assert JsonValue.json_eq(parse_json("-5")?, parse_json("-5.0")?)
+    assert JsonValue.json_eq(parse_json("100")?, parse_json("1e2")?)
+
+    // Non-equal fractional & sign cases
+    assert !JsonValue.json_eq(parse_json("1")?, parse_json("1.5")?)
+    assert !JsonValue.json_eq(parse_json("-1")?, parse_json("1")?)
+    assert !JsonValue.json_eq(JsonValue.from_i64(-1i64), JsonValue.from_u64(std.u64.MAX))
+
+    // 2^53 exact vs 2^53 + 1 precision loss in f64
+    let pow53_u: JsonValue = JsonValue.from_u64(9007199254740992u64)
+    let pow53_plus1_u: JsonValue = JsonValue.from_u64(9007199254740993u64)
+    let pow53_f: JsonValue = JsonValue.from_f64(9007199254740992.0f64) ?? .Null
+    assert JsonValue.json_eq(pow53_u, pow53_f)
+    assert !JsonValue.json_eq(pow53_plus1_u, pow53_f)
+
+    // u64::MAX vs 2^64 (f64 rounds u64::MAX up to 2^64, which is NOT equal to u64::MAX!)
+    let umax: JsonValue = JsonValue.from_u64(std.u64.MAX)
+    let two_pow_64: JsonValue = JsonValue.from_f64(18446744073709551616.0f64) ?? .Null
+    assert !JsonValue.json_eq(umax, two_pow_64)
+
+    // Largest exact f64 < 2^64: 2^64 - 2048 = 18446744073709549568
+    let max_exact_u64_f: JsonValue = JsonValue.from_f64(18446744073709549568.0f64) ?? .Null
+    let max_exact_u64: JsonValue = JsonValue.from_u64(18446744073709549568u64)
+    assert JsonValue.json_eq(max_exact_u64, max_exact_u64_f)
+
+    // i64::MIN == -2^63 exact; i64::MAX != 2^63
+    let imin: JsonValue = JsonValue.from_i64(std.i64.MIN)
+    let imin_f: JsonValue = JsonValue.from_f64(-9223372036854775808.0f64) ?? .Null
+    assert JsonValue.json_eq(imin, imin_f)
+
+    let imax: JsonValue = JsonValue.from_i64(std.i64.MAX)
+    let two_pow_63: JsonValue = JsonValue.from_f64(9223372036854775808.0f64) ?? .Null
+    assert !JsonValue.json_eq(imax, two_pow_63)
+
+    // RFC 6902 `test` operation accepts 1 == 1.0
+    let doc: JsonValue = parse_json("{\"count\": 1, \"zero\": -0}")?
+    let p: Patch = Patch.parse("[{\"op\": \"test\", \"path\": \"/count\", \"value\": 1.0},{\"op\": \"test\", \"path\": \"/zero\", \"value\": 0}]")?
+    patch(mut doc, p)?
+}
+
+// ===========================================================================
+// Large Objects (> 64 keys -> BTreeMap Promotion) & Mixed Small/Large Ops
+// ===========================================================================
+
+test "large_object_btreemap_promotion_patch_merge_diff_rollback" {
+    let obj: JsonObject = JsonObject.new()
+    let i: u64 = 0u64
+    while i < 90u64 {
+        let k: str = "key_"
+        if i < 10u64 { k.push("0") }
+        std.text.push_u64(mut k, i)
+        let _ = obj.insert(move k, JsonValue.from_u64(i))
+        i += 1u64
+    }
+    assert obj.len() == 90u64
+    assert obj.small_entries_view() is .None
+    assert obj.large_btree_view() is .Some(_)
+
+    let doc: JsonValue = .Object(move obj)
+    let orig: JsonValue = doc.clone()
+
+    // Lookup, resolve_mut, canonical serialization
+    let .Some(v77) = doc.pointer("/key_77") else { assert false }
+    assert v77.as_u64() == .Some(77u64)
+
+    // Patch on Large object + rollback
+    let fail_patch: Patch = Patch.parse("""
+    [
+        {"op": "replace", "path": "/key_05", "value": 555},
+        {"op": "remove", "path": "/key_80"},
+        {"op": "add", "path": "/key_99", "value": {"nested": true}},
+        {"op": "test", "path": "/key_10", "value": 999}
+    ]
+    """)?
+    let rolled_back: bool = try {
+        patch(mut doc, fail_patch)?
+        false
+    } catch {
+        PatchError { kind, .. } => kind == .TestFailed,
+    }
+    assert rolled_back
+    assert doc == orig
+
+    // Apply valid mutations, diff against orig, round-trip back to doc
+    let target: JsonValue = orig.clone()
+    let ok_patch: Patch = Patch.parse("""
+    [
+        {"op": "replace", "path": "/key_05", "value": 555},
+        {"op": "remove", "path": "/key_80"},
+        {"op": "add", "path": "/key_99", "value": "added"}
+    ]
+    """)?
+    patch(mut target, ok_patch)?
+    let d: Patch = diff(orig, target)
+    let rebuilt: JsonValue = orig.clone()
+    patch(mut rebuilt, d)?
+    assert rebuilt == target
+
+    // Merge on Large object (null deletion + nested object update)
+    let mdoc: JsonValue = orig.clone()
+    merge(mut mdoc, parse_json("{\"key_00\": null, \"key_01\": {\"sub\": 1, \"drop\": null}, \"key_new\": 123}")?)
+    assert mdoc.pointer("/key_00") is .None
+    let .Some(sub) = mdoc.pointer("/key_01/sub") else { assert false }
+    assert sub.as_u64() == .Some(1u64)
+    assert mdoc.pointer("/key_01/drop") is .None
+    let .Some(knew) = mdoc.pointer("/key_new") else { assert false }
+    assert knew.as_u64() == .Some(123u64)
+
+    // Compare Large object reduced to <= 64 keys against Small object with same entries
+    let small_cmp: JsonObject = JsonObject.new()
+    let j: u64 = 0u64
+    while j < 10u64 {
+        let k: str = "key_0"
+        std.text.push_u64(mut k, j)
+        let _ = small_cmp.insert(move k, JsonValue.from_u64(j))
+        j += 1u64
+    }
+    let reduced: JsonValue = orig.clone()
+    let k_rm: u64 = 10u64
+    while k_rm < 90u64 {
+        let pstr: str = "/key_"
+        std.text.push_u64(mut pstr, k_rm)
+        let pbuf: PointerBuf = PointerBuf.parse(pstr)?
+        let rm_p: Patch = Patch.from_ops([PatchOperation.remove_op(move pbuf)])
+        patch_unsafe(mut reduced, rm_p)?
+        k_rm += 1u64
+    }
+    let small_val: JsonValue = .Object(move small_cmp)
+    let .Some(sobj) = small_val.as_object_view() else { assert false }
+    assert sobj.small_entries_view() is .Some(_)
+    assert sobj.large_btree_view() is .None
+    assert reduced == small_val
+    assert small_val == reduced
+    assert JsonValue.json_eq(reduced, small_val)
+    assert JsonValue.json_eq(small_val, reduced)
+}
+
+// ===========================================================================
+// PointerBuf Builders, `resolve_mut`, and RFC 8259 Codec Edge Cases
+// ===========================================================================
+
+test "pointer_buf_mutation_and_resolve_mut" {
+    let p: PointerBuf = PointerBuf.from_tokens(["a/b", "m~n", "0"])
+    assert p.as_str() == "/a~1b/m~0n/0"
+    assert p.token_count() == 3u64
+    assert !p.is_root()
+
+    let p2: PointerBuf = PointerBuf.new()
+    p2.push_back("a/b")
+    p2.push_back("m~n")
+    p2.push_back_index(0u64)
+    assert p2 == p
+    assert p2.pop_back()
+    assert p2.as_str() == "/a~1b/m~0n"
+    assert p2.pop_back()
+    assert p2.as_str() == "/a~1b"
+    assert p2.pop_back()
+    assert p2.is_root()
+    assert !p2.pop_back()
+
+    let doc: JsonValue = parse_json("{\"a/b\": {\"m~n\": [10, 20]}}")?
+    let hit: bool = p.resolve_mut(mut doc) { mut target =>
+        target = JsonValue.from_u64(99u64)
+    }
+    assert hit
+    assert doc == parse_json("{\"a/b\": {\"m~n\": [99, 20]}}")?
+
+    let miss: bool = doc.pointer_mut("/a~1b/missing") { mut target =>
+        target = .Null
+    }
+    assert !miss
+}
+
+test "rfc8259_json_parser_and_canonical_serializer_edge_cases" {
+    // Sorted canonical keys + duplicate last-key-wins + escapes + surrogate pair
+    let doc: JsonValue = parse_json("{\"z\":1,\"a\":2,\"a\":3,\"emoji\":\"\\uD83D\\uDE00\",\"neg\":-42,\"flt\":1.5,\"big\":18446744073709551615,\"min\":-9223372036854775808}")?
+    let serialized: str = doc.to_json_string()
+    assert serialized == "{\"a\":3,\"big\":18446744073709551615,\"emoji\":\"😀\",\"flt\":1.5,\"min\":-9223372036854775808,\"neg\":-42,\"z\":1}"
+    assert parse_json(serialized)? == doc
+
+    // Patch JSON round-trip via both to_json_string and to_json_value
+    let patch_src: str = "[{\"op\":\"add\",\"path\":\"/a\",\"value\":1},{\"op\":\"remove\",\"path\":\"/b\"},{\"op\":\"replace\",\"path\":\"/c\",\"value\":null},{\"op\":\"move\",\"from\":\"/d\",\"path\":\"/e\"},{\"op\":\"copy\",\"from\":\"/f\",\"path\":\"/g\"},{\"op\":\"test\",\"path\":\"/h\",\"value\":true}]"
+    let p: Patch = Patch.parse(patch_src)?
+    assert p.to_json_string() == patch_src
+    assert Patch.from_json_value(p.to_json_value())? == p
+
+    // Malformed JSON cases rejected cleanly
+    let bad_jsons: [str; 12] = [
+        "",
+        "   ",
+        "01",
+        "-01",
+        "1.",
+        "1e",
+        "+1",
+        "[1,]",
+        "{\"a\":1,}",
+        "{\"a\":1} extra",
+        "\"\\uD800\"",
+        "1e400",
+    ]
+    let i: u64 = 0u64
+    while i < 12u64 {
+        let ok: bool = try {
+            let _ = parse_json(bad_jsons[i])?
+            true
+        } catch {
+            JsonError { .. } => false,
+        }
+        assert !ok
+        i += 1u64
+    }
+
+    // Excessive nesting depth (> MAX_JSON_DEPTH) rejected cleanly without stack overflow
+    let deep: std.bytes.Bytes = std.bytes.Bytes.with_capacity(300u64)
+    let k: u64 = 0u64
+    while k < 140u64 { deep.push_byte('['); k += 1u64 }
+    while k > 0u64 { deep.push_byte(']'); k -= 1u64 }
+    let depth_err: Option<JsonErrorKind> = try {
+        let _ = parse_json_bytes(deep.view_of())?
+        .None
+    } catch {
+        JsonError { kind, .. } => .Some(kind),
+    }
+    assert depth_err == .Some(.MaxDepthExceeded)
+}

@@ -1,0 +1,1047 @@
+/// RFC 6902 JSON Patch operations (`Patch`, `PatchOperation`), JSON parsing & serialization,
+/// transactional atomic `patch` (with full rollback on failure), and in-place `patch_unsafe`
+/// (parity with `json-patch 6.0.0`).
+namespace json_patch
+
+/// RFC 6902 `"add"` operation.
+@derive(Eq)
+pub struct AddOperation {
+    pub path: PointerBuf,
+    pub value: JsonValue,
+}
+
+/// RFC 6902 `"remove"` operation.
+@derive(Eq)
+pub struct RemoveOperation {
+    pub path: PointerBuf,
+}
+
+/// RFC 6902 `"replace"` operation.
+@derive(Eq)
+pub struct ReplaceOperation {
+    pub path: PointerBuf,
+    pub value: JsonValue,
+}
+
+/// RFC 6902 `"move"` operation.
+@derive(Eq)
+pub struct MoveOperation {
+    pub from: PointerBuf,
+    pub path: PointerBuf,
+}
+
+/// RFC 6902 `"copy"` operation.
+@derive(Eq)
+pub struct CopyOperation {
+    pub from: PointerBuf,
+    pub path: PointerBuf,
+}
+
+/// RFC 6902 `"test"` operation.
+@derive(Eq)
+pub struct TestOperation {
+    pub path: PointerBuf,
+    pub value: JsonValue,
+}
+
+/// Single RFC 6902 JSON Patch operation.
+@derive(Eq)
+pub enum PatchOperation {
+    Add(AddOperation),
+    Remove(RemoveOperation),
+    Replace(ReplaceOperation),
+    Move(MoveOperation),
+    Copy(CopyOperation),
+    Test(TestOperation),
+}
+
+impl std.Default for PatchOperation {
+    fn default() -> Self {
+        .Test(TestOperation { path: PointerBuf.new(), value: .Null })
+    }
+}
+
+/// Construct an `"add"` operation.
+pub fn PatchOperation.add_op(move path: PointerBuf, move value: JsonValue) -> PatchOperation {
+    .Add(AddOperation { path: move path, value: move value })
+}
+
+/// Construct a `"remove"` operation.
+pub fn PatchOperation.remove_op(move path: PointerBuf) -> PatchOperation {
+    .Remove(RemoveOperation { path: move path })
+}
+
+/// Construct a `"replace"` operation.
+pub fn PatchOperation.replace_op(move path: PointerBuf, move value: JsonValue) -> PatchOperation {
+    .Replace(ReplaceOperation { path: move path, value: move value })
+}
+
+/// Construct a `"move"` operation.
+pub fn PatchOperation.move_op(move from: PointerBuf, move path: PointerBuf) -> PatchOperation {
+    .Move(MoveOperation { from: move from, path: move path })
+}
+
+/// Construct a `"copy"` operation.
+pub fn PatchOperation.copy_op(move from: PointerBuf, move path: PointerBuf) -> PatchOperation {
+    .Copy(CopyOperation { from: move from, path: move path })
+}
+
+/// Construct a `"test"` operation.
+pub fn PatchOperation.test_op(move path: PointerBuf, move value: JsonValue) -> PatchOperation {
+    .Test(TestOperation { path: move path, value: move value })
+}
+
+/// Return a cloned copy of the target `path` of `op`.
+pub fn PatchOperation.path_cloned(op: PatchOperation) -> PointerBuf {
+    match op {
+        .Add(a) => a.path.clone(),
+        .Remove(r) => r.path.clone(),
+        .Replace(r) => r.path.clone(),
+        .Move(m) => m.path.clone(),
+        .Copy(c) => c.path.clone(),
+        .Test(t) => t.path.clone(),
+    }
+}
+
+/// Serialize a single [[PatchOperation]] into `out` matching `json-patch 6.0.0`'s field order.
+pub fn PatchOperation.write_json_into(op: PatchOperation, mut out: std.bytes.Bytes) {
+    match op {
+        .Add(a) => {
+            out.push_str("{\"op\":\"add\",\"path\":")
+            std.json.push_str(mut out, a.path.as_str())
+            out.push_str(",\"value\":")
+            a.value.write_json_into(mut out)
+            out.push_byte('}')
+        },
+        .Remove(r) => {
+            out.push_str("{\"op\":\"remove\",\"path\":")
+            std.json.push_str(mut out, r.path.as_str())
+            out.push_byte('}')
+        },
+        .Replace(r) => {
+            out.push_str("{\"op\":\"replace\",\"path\":")
+            std.json.push_str(mut out, r.path.as_str())
+            out.push_str(",\"value\":")
+            r.value.write_json_into(mut out)
+            out.push_byte('}')
+        },
+        .Move(m) => {
+            out.push_str("{\"op\":\"move\",\"from\":")
+            std.json.push_str(mut out, m.from.as_str())
+            out.push_str(",\"path\":")
+            std.json.push_str(mut out, m.path.as_str())
+            out.push_byte('}')
+        },
+        .Copy(c) => {
+            out.push_str("{\"op\":\"copy\",\"from\":")
+            std.json.push_str(mut out, c.from.as_str())
+            out.push_str(",\"path\":")
+            std.json.push_str(mut out, c.path.as_str())
+            out.push_byte('}')
+        },
+        .Test(t) => {
+            out.push_str("{\"op\":\"test\",\"path\":")
+            std.json.push_str(mut out, t.path.as_str())
+            out.push_str(",\"value\":")
+            t.value.write_json_into(mut out)
+            out.push_byte('}')
+        },
+    }
+}
+
+/// Serialize a single [[PatchOperation]] to compact JSON.
+pub fn PatchOperation.to_json_string(op: PatchOperation) -> str {
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(64u64)
+    op.write_json_into(mut out)
+    out.into_str() ?? ""
+}
+
+impl std.Show for PatchOperation {
+    fn show(op: Self, mut s: str) {
+        s.push(op.to_json_string())
+    }
+}
+
+/// RFC 6902 JSON Patch document (ordered sequence of patch operations).
+@derive(Eq)
+pub struct Patch {
+    pub ops: Vec<PatchOperation>,
+}
+
+impl std.Default for Patch {
+    fn default() -> Self {
+        Patch { ops: [] }
+    }
+}
+
+impl std.Show for Patch {
+    fn show(p: Self, mut s: str) {
+        s.push(p.to_json_string())
+    }
+}
+
+/// Construct an empty [[Patch]].
+@inline
+pub fn Patch.new() -> Patch {
+    Patch { ops: [] }
+}
+
+/// Construct a [[Patch]] from an existing vector of operations.
+@inline
+pub fn Patch.from_ops(move ops: Vec<PatchOperation>) -> Patch {
+    Patch { ops: move ops }
+}
+
+/// Number of operations in `p`.
+@inline
+pub fn Patch.len(p: Patch) -> u64 {
+    p.ops.len()
+}
+
+/// True iff `p` contains zero operations.
+@inline
+pub fn Patch.is_empty(p: Patch) -> bool {
+    p.ops.is_empty()
+}
+
+/// Append one operation to `p`.
+@inline
+pub fn Patch.push(mut p: Patch, move op: PatchOperation) {
+    p.ops.push(move op)
+}
+
+/// Write compact JSON representation of `p` into `out`.
+pub fn Patch.write_json_into(p: Patch, mut out: std.bytes.Bytes) {
+    out.push_byte('[')
+    let n: u64 = p.ops.len()
+    let i: u64 = 0u64
+    while i < n {
+        if i > 0u64 {
+            out.push_byte(',')
+        }
+        p.ops[i].write_json_into(mut out)
+        i += 1u64
+    }
+    out.push_byte(']')
+}
+
+/// Convert a single [[PatchOperation]] into a [[JsonValue]] object.
+pub fn PatchOperation.to_json_value(op: PatchOperation) -> JsonValue {
+    let obj: JsonObject = JsonObject.new()
+    match op {
+        .Add(a) => {
+            let _ = obj.insert("op", .Str("add"))
+            let _ = obj.insert("path", .Str(a.path.as_str().to_owned()))
+            let _ = obj.insert("value", a.value.clone())
+        },
+        .Remove(r) => {
+            let _ = obj.insert("op", .Str("remove"))
+            let _ = obj.insert("path", .Str(r.path.as_str().to_owned()))
+        },
+        .Replace(r) => {
+            let _ = obj.insert("op", .Str("replace"))
+            let _ = obj.insert("path", .Str(r.path.as_str().to_owned()))
+            let _ = obj.insert("value", r.value.clone())
+        },
+        .Move(m) => {
+            let _ = obj.insert("op", .Str("move"))
+            let _ = obj.insert("from", .Str(m.from.as_str().to_owned()))
+            let _ = obj.insert("path", .Str(m.path.as_str().to_owned()))
+        },
+        .Copy(c) => {
+            let _ = obj.insert("op", .Str("copy"))
+            let _ = obj.insert("from", .Str(c.from.as_str().to_owned()))
+            let _ = obj.insert("path", .Str(c.path.as_str().to_owned()))
+        },
+        .Test(t) => {
+            let _ = obj.insert("op", .Str("test"))
+            let _ = obj.insert("path", .Str(t.path.as_str().to_owned()))
+            let _ = obj.insert("value", t.value.clone())
+        },
+    }
+    .Object(move obj)
+}
+
+/// Convert `p` into a [[JsonValue]] array of operation objects.
+pub fn Patch.to_json_value(p: Patch) -> JsonValue {
+    let items: Vec<JsonValue> = Vec.with_capacity<JsonValue>(p.ops.len())
+    let i: u64 = 0u64
+    let n: u64 = p.ops.len()
+    while i < n {
+        items.push(p.ops[i].to_json_value())
+        i += 1u64
+    }
+    .Array(move items)
+}
+
+/// Serialize `p` to a compact RFC 6902 JSON string.
+pub fn Patch.to_json_string(p: Patch) -> str {
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(p.ops.len() * 48u64 + 2u64)
+    p.write_json_into(mut out)
+    out.into_str() ?? "[]"
+}
+
+/// Decode one required string pointer field from a patch operation object.
+priv fn take_pointer_field(mut obj: JsonObject, field: str) -> PointerBuf fails { JsonError } {
+    match obj.remove(field) {
+        .Some(.Str(s)) => try {
+            PointerBuf.from_owned(move s)?
+        } catch {
+            PointerError { offset, .. } => fail JsonError.new(.InvalidPatch, offset, "invalid RFC 6901 pointer in patch operation"),
+        },
+        .Some(_) => fail JsonError.new(.InvalidPatch, 0u64, "patch pointer field must be a string"),
+        .None => fail JsonError.new(.InvalidPatch, 0u64, "missing required pointer field in patch operation"),
+    }
+}
+
+/// Decode one required `"value"` field from a patch operation object.
+priv fn take_value_field(mut obj: JsonObject) -> JsonValue fails { JsonError } {
+    match obj.remove("value") {
+        .Some(v) => v,
+        .None => fail JsonError.new(.InvalidPatch, 0u64, "missing required 'value' field in patch operation"),
+    }
+}
+
+/// Decode one [[PatchOperation]] by consuming a [[JsonValue]] object.
+priv fn op_from_owned_value(move v: JsonValue) -> PatchOperation fails { JsonError } {
+    let obj: JsonObject = match move v {
+        .Object(o) => o,
+        _ => fail JsonError.new(.InvalidPatch, 0u64, "patch operation must be a JSON object"),
+    }
+    let op_name: str = match obj.remove("op") {
+        .Some(.Str(s)) => s,
+        .Some(_) => fail JsonError.new(.InvalidPatch, 0u64, "'op' field must be a string"),
+        .None => fail JsonError.new(.InvalidPatch, 0u64, "missing 'op' field in patch operation"),
+    }
+    if op_name == "add" {
+        let path: PointerBuf = take_pointer_field(mut obj, "path")?
+        let value: JsonValue = take_value_field(mut obj)?
+        return .Add(AddOperation { path: move path, value: move value })
+    }
+    if op_name == "remove" {
+        let path: PointerBuf = take_pointer_field(mut obj, "path")?
+        return .Remove(RemoveOperation { path: move path })
+    }
+    if op_name == "replace" {
+        let path: PointerBuf = take_pointer_field(mut obj, "path")?
+        let value: JsonValue = take_value_field(mut obj)?
+        return .Replace(ReplaceOperation { path: move path, value: move value })
+    }
+    if op_name == "move" {
+        let from: PointerBuf = take_pointer_field(mut obj, "from")?
+        let path: PointerBuf = take_pointer_field(mut obj, "path")?
+        return .Move(MoveOperation { from: move from, path: move path })
+    }
+    if op_name == "copy" {
+        let from: PointerBuf = take_pointer_field(mut obj, "from")?
+        let path: PointerBuf = take_pointer_field(mut obj, "path")?
+        return .Copy(CopyOperation { from: move from, path: move path })
+    }
+    if op_name == "test" {
+        let path: PointerBuf = take_pointer_field(mut obj, "path")?
+        let value: JsonValue = take_value_field(mut obj)?
+        return .Test(TestOperation { path: move path, value: move value })
+    }
+    fail JsonError.new(.InvalidPatch, 0u64, "unknown JSON Patch operation")
+}
+
+/// Decode a [[Patch]] by consuming a parsed [[JsonValue]] array (zero value cloning).
+pub fn Patch.from_owned_json_value(move val: JsonValue) -> Patch fails { JsonError } {
+    let arr: Vec<JsonValue> = match move val {
+        .Array(xs) => xs,
+        _ => fail JsonError.new(.InvalidPatch, 0u64, "JSON Patch document must be a JSON array"),
+    }
+    let ops: Vec<PatchOperation> = Vec.with_capacity<PatchOperation>(arr.len())
+    for item in move arr {
+        ops.push(op_from_owned_value(move item)?)
+    }
+    Patch { ops: move ops }
+}
+
+/// Decode a [[Patch]] from a borrowed [[JsonValue]] array.
+pub fn Patch.from_json_value(val: JsonValue) -> Patch fails { JsonError } {
+    Patch.from_owned_json_value(val.clone())?
+}
+
+/// Parse an RFC 6902 JSON Patch array from UTF-8 bytes.
+pub fn Patch.parse_bytes(bytes: [u8]) -> Patch fails { JsonError } {
+    let val: JsonValue = parse_json_bytes(bytes)?
+    Patch.from_owned_json_value(move val)?
+}
+
+/// Parse an RFC 6902 JSON Patch array from a string.
+@inline
+pub fn Patch.parse(text: str) -> Patch fails { JsonError } {
+    Patch.parse_bytes(text)?
+}
+
+// ---------------------------------------------------------------------------
+// Core In-Place RFC 6902 Primitive Operations (Zero Subtree Cloning)
+// ---------------------------------------------------------------------------
+
+/// Scan next raw token in a validated pointer `ptr` starting at `pos` (`ptr[pos] == '/'`).
+@inline
+priv fn scan_next_token(ptr: [u8], pos: u64) -> TokenSpan {
+    let n: u64 = ptr.len()
+    let start: u64 = pos + 1u64
+    let i: u64 = start
+    let has_esc: bool = false
+    while i < n {
+        let b: u8 = ptr[i]
+        if b == '/' {
+            break
+        }
+        if b == '~' {
+            has_esc = true
+        }
+        i += 1u64
+    }
+    TokenSpan { start, end: i, has_escape: has_esc }
+}
+
+/// Take value out of `slot` (caller guarantees `slot` is `.Some`).
+@inline
+priv fn take_slot(mut slot: Option<JsonValue>) -> JsonValue {
+    match std.mem.replace<Option<JsonValue>>(mut slot, .None) {
+        .Some(v) => v,
+        .None => .Null,
+    }
+}
+
+/// Recursive RFC 6902 `add`: inserts `slot` at `ptr[pos..]`, returning previous value if replaced.
+/// On failure, `doc` is restored untouched and `slot` still holds the unconsumed value.
+priv fn doc_try_add(
+    mut doc: JsonValue,
+    ptr: str,
+    pos: u64,
+    mut slot: Option<JsonValue>,
+) -> Option<JsonValue> fails { PatchErrorKind } {
+    let bs: [u8] = ptr
+    let n: u64 = bs.len()
+    if pos >= n {
+        let val: JsonValue = take_slot(mut slot)
+        let prev: JsonValue = std.mem.replace<JsonValue>(mut doc, move val)
+        return .Some(move prev)
+    }
+    let span: TokenSpan = scan_next_token(bs, pos)
+    let raw_bytes: [u8] = bs[span.start..span.end]
+    let is_last: bool = span.end >= n
+
+    let taken: JsonValue = std.mem.replace<JsonValue>(mut doc, .Null)
+    if is_last {
+        match move taken {
+            .Object(obj) => {
+                let key: str = if !span.has_escape {
+                    ptr[span.start..span.end].clone()
+                } else {
+                    decode_token(raw_bytes)
+                }
+                let val: JsonValue = take_slot(mut slot)
+                let prev: Option<JsonValue> = obj.insert(move key, move val)
+                doc = .Object(move obj)
+                return prev
+            },
+            .Array(arr) => {
+                if span.has_escape {
+                    doc = .Array(move arr)
+                    fail .InvalidPointer
+                }
+                let idx_opt: Option<ArrayIndex> = try {
+                    .Some(parse_array_index(raw_bytes)?)
+                } catch {
+                    PointerError { .. } => .None,
+                }
+                let ins_idx: u64 = match idx_opt {
+                    .Some(.Next) => arr.len(),
+                    .Some(.Index(k)) => if k <= arr.len() {
+                        k
+                    } else {
+                        doc = .Array(move arr)
+                        fail .InvalidPointer
+                    },
+                    .None => {
+                        doc = .Array(move arr)
+                        fail .InvalidPointer
+                    },
+                }
+                let val: JsonValue = take_slot(mut slot)
+                arr.insert(ins_idx, move val) ?? ()
+                doc = .Array(move arr)
+                return .None
+            },
+            other => {
+                doc = move other
+                fail .InvalidPointer
+            },
+        }
+    }
+
+    // Intermediate segment: descend into existing container.
+    match move taken {
+        .Array(arr) => {
+            if span.has_escape {
+                doc = .Array(move arr)
+                fail .InvalidPointer
+            }
+            let idx_opt: Option<ArrayIndex> = try {
+                .Some(parse_array_index(raw_bytes)?)
+            } catch {
+                PointerError { .. } => .None,
+            }
+            let idx: u64 = match idx_opt {
+                .Some(.Index(k)) if k < arr.len() => k,
+                _ => {
+                    doc = .Array(move arr)
+                    fail .InvalidPointer
+                },
+            }
+            let res: Result<Option<JsonValue>, PatchErrorKind> = try {
+                doc_try_add(mut arr[idx], ptr, span.end, mut slot)?
+            }
+            doc = .Array(move arr)
+            match move res {
+                .Ok(prev) => prev,
+                .Err(e) => fail e,
+            }
+        },
+        .Object(obj) => {
+            let repr: ObjectRepr = std.mem.replace<ObjectRepr>(mut obj.repr, .Small([]))
+            match move repr {
+                .Small(entries) => {
+                    let (found, idx): (bool, u64) = small_search_raw_token(entries, raw_bytes, span.has_escape)
+                    if !found {
+                        obj.repr = .Small(move entries)
+                        doc = .Object(move obj)
+                        fail .InvalidPointer
+                    }
+                    let res: Result<Option<JsonValue>, PatchErrorKind> = try {
+                        doc_try_add(mut entries[idx].value, ptr, span.end, mut slot)?
+                    }
+                    obj.repr = .Small(move entries)
+                    doc = .Object(move obj)
+                    match move res {
+                        .Ok(prev) => prev,
+                        .Err(e) => fail e,
+                    }
+                },
+                .Large(b) => {
+                    let key_owned: str = if !span.has_escape {
+                        ptr[span.start..span.end].clone()
+                    } else {
+                        decode_token(raw_bytes)
+                    }
+                    if !b[0u64].contains(key_owned) {
+                        obj.repr = .Large(move b)
+                        doc = .Object(move obj)
+                        fail .InvalidPointer
+                    }
+                    let child: JsonValue = b[0u64].replace(key_owned.clone(), .Null) ?? .Null
+                    let res: Result<Option<JsonValue>, PatchErrorKind> = try {
+                        doc_try_add(mut child, ptr, span.end, mut slot)?
+                    }
+                    b[0u64].insert(move key_owned, move child)
+                    obj.repr = .Large(move b)
+                    doc = .Object(move obj)
+                    match move res {
+                        .Ok(prev) => prev,
+                        .Err(e) => fail e,
+                    }
+                },
+            }
+        },
+        other => {
+            doc = move other
+            fail .InvalidPointer
+        },
+    }
+}
+
+/// Recursive RFC 6902 `remove`: deletes target at `ptr[pos..]` and returns its old value.
+/// When `allow_last` is `true` (used strictly for undo rollback of `"-"` adds), `"-"` pops the last array item.
+priv fn doc_remove(
+    mut doc: JsonValue,
+    ptr: str,
+    pos: u64,
+    allow_last: bool,
+) -> JsonValue fails { PatchErrorKind } {
+    let bs: [u8] = ptr
+    let n: u64 = bs.len()
+    if pos >= n {
+        fail .InvalidPointer
+    }
+    let span: TokenSpan = scan_next_token(bs, pos)
+    let raw_bytes: [u8] = bs[span.start..span.end]
+    let is_last: bool = span.end >= n
+
+    let taken: JsonValue = std.mem.replace<JsonValue>(mut doc, .Null)
+    if is_last {
+        match move taken {
+            .Object(obj) => {
+                let raw_str: view str = ptr[span.start..span.end]
+                let removed: Option<JsonValue> = object_remove_raw_token(mut obj, raw_str, raw_bytes, span.has_escape)
+                doc = .Object(move obj)
+                match move removed {
+                    .Some(v) => return v,
+                    .None => fail .InvalidPointer,
+                }
+            },
+            .Array(arr) => {
+                if span.has_escape {
+                    doc = .Array(move arr)
+                    fail .InvalidPointer
+                }
+                let idx_opt: Option<ArrayIndex> = try {
+                    .Some(parse_array_index(raw_bytes)?)
+                } catch {
+                    PointerError { .. } => .None,
+                }
+                match idx_opt {
+                    .Some(.Next) if allow_last => {
+                        match arr.try_pop() {
+                            .Some(v) => {
+                                doc = .Array(move arr)
+                                return v
+                            },
+                            .None => {
+                                doc = .Array(move arr)
+                                fail .InvalidPointer
+                            },
+                        }
+                    },
+                    .Some(.Index(k)) if k < arr.len() => {
+                        let removed: Option<JsonValue> = arr.try_remove(k)
+                        doc = .Array(move arr)
+                        match move removed {
+                            .Some(v) => return v,
+                            .None => fail .InvalidPointer,
+                        }
+                    },
+                    _ => {
+                        doc = .Array(move arr)
+                        fail .InvalidPointer
+                    },
+                }
+            },
+            other => {
+                doc = move other
+                fail .InvalidPointer
+            },
+        }
+    }
+
+    // Intermediate segment: descend into existing container.
+    match move taken {
+        .Array(arr) => {
+            if span.has_escape {
+                doc = .Array(move arr)
+                fail .InvalidPointer
+            }
+            let idx_opt: Option<ArrayIndex> = try {
+                .Some(parse_array_index(raw_bytes)?)
+            } catch {
+                PointerError { .. } => .None,
+            }
+            let idx: u64 = match idx_opt {
+                .Some(.Index(k)) if k < arr.len() => k,
+                _ => {
+                    doc = .Array(move arr)
+                    fail .InvalidPointer
+                },
+            }
+            let res: Result<JsonValue, PatchErrorKind> = try {
+                doc_remove(mut arr[idx], ptr, span.end, allow_last)?
+            }
+            doc = .Array(move arr)
+            match move res {
+                .Ok(prev) => prev,
+                .Err(e) => fail e,
+            }
+        },
+        .Object(obj) => {
+            let repr: ObjectRepr = std.mem.replace<ObjectRepr>(mut obj.repr, .Small([]))
+            match move repr {
+                .Small(entries) => {
+                    let (found, idx): (bool, u64) = small_search_raw_token(entries, raw_bytes, span.has_escape)
+                    if !found {
+                        obj.repr = .Small(move entries)
+                        doc = .Object(move obj)
+                        fail .InvalidPointer
+                    }
+                    let res: Result<JsonValue, PatchErrorKind> = try {
+                        doc_remove(mut entries[idx].value, ptr, span.end, allow_last)?
+                    }
+                    obj.repr = .Small(move entries)
+                    doc = .Object(move obj)
+                    match move res {
+                        .Ok(prev) => prev,
+                        .Err(e) => fail e,
+                    }
+                },
+                .Large(b) => {
+                    let key_owned: str = if !span.has_escape {
+                        ptr[span.start..span.end].clone()
+                    } else {
+                        decode_token(raw_bytes)
+                    }
+                    if !b[0u64].contains(key_owned) {
+                        obj.repr = .Large(move b)
+                        doc = .Object(move obj)
+                        fail .InvalidPointer
+                    }
+                    let child: JsonValue = b[0u64].replace(key_owned.clone(), .Null) ?? .Null
+                    let res: Result<JsonValue, PatchErrorKind> = try {
+                        doc_remove(mut child, ptr, span.end, allow_last)?
+                    }
+                    b[0u64].insert(move key_owned, move child)
+                    obj.repr = .Large(move b)
+                    doc = .Object(move obj)
+                    match move res {
+                        .Ok(prev) => prev,
+                        .Err(e) => fail e,
+                    }
+                },
+            }
+        },
+        other => {
+            doc = move other
+            fail .InvalidPointer
+        },
+    }
+}
+
+/// Recursive RFC 6902 `replace`: replaces an existing value at `ptr[pos..]`, returning the previous value.
+priv fn doc_replace(
+    mut doc: JsonValue,
+    ptr: str,
+    pos: u64,
+    move new_val: JsonValue,
+) -> JsonValue fails { PatchErrorKind } {
+    let bs: [u8] = ptr
+    let n: u64 = bs.len()
+    if pos >= n {
+        return std.mem.replace<JsonValue>(mut doc, move new_val)
+    }
+    let span: TokenSpan = scan_next_token(bs, pos)
+    let raw_bytes: [u8] = bs[span.start..span.end]
+
+    let taken: JsonValue = std.mem.replace<JsonValue>(mut doc, .Null)
+    match move taken {
+        .Array(arr) => {
+            if span.has_escape {
+                doc = .Array(move arr)
+                fail .InvalidPointer
+            }
+            let idx_opt: Option<ArrayIndex> = try {
+                .Some(parse_array_index(raw_bytes)?)
+            } catch {
+                PointerError { .. } => .None,
+            }
+            let idx: u64 = match idx_opt {
+                .Some(.Index(k)) if k < arr.len() => k,
+                _ => {
+                    doc = .Array(move arr)
+                    fail .InvalidPointer
+                },
+            }
+            let res: Result<JsonValue, PatchErrorKind> = try {
+                doc_replace(mut arr[idx], ptr, span.end, move new_val)?
+            }
+            doc = .Array(move arr)
+            match move res {
+                .Ok(prev) => prev,
+                .Err(e) => fail e,
+            }
+        },
+        .Object(obj) => {
+            let repr: ObjectRepr = std.mem.replace<ObjectRepr>(mut obj.repr, .Small([]))
+            match move repr {
+                .Small(entries) => {
+                    let (found, idx): (bool, u64) = small_search_raw_token(entries, raw_bytes, span.has_escape)
+                    if !found {
+                        obj.repr = .Small(move entries)
+                        doc = .Object(move obj)
+                        fail .InvalidPointer
+                    }
+                    let res: Result<JsonValue, PatchErrorKind> = try {
+                        doc_replace(mut entries[idx].value, ptr, span.end, move new_val)?
+                    }
+                    obj.repr = .Small(move entries)
+                    doc = .Object(move obj)
+                    match move res {
+                        .Ok(prev) => prev,
+                        .Err(e) => fail e,
+                    }
+                },
+                .Large(b) => {
+                    let key_owned: str = if !span.has_escape {
+                        ptr[span.start..span.end].clone()
+                    } else {
+                        decode_token(raw_bytes)
+                    }
+                    if !b[0u64].contains(key_owned) {
+                        obj.repr = .Large(move b)
+                        doc = .Object(move obj)
+                        fail .InvalidPointer
+                    }
+                    let child: JsonValue = b[0u64].replace(key_owned.clone(), .Null) ?? .Null
+                    let res: Result<JsonValue, PatchErrorKind> = try {
+                        doc_replace(mut child, ptr, span.end, move new_val)?
+                    }
+                    b[0u64].insert(move key_owned, move child)
+                    obj.repr = .Large(move b)
+                    doc = .Object(move obj)
+                    match move res {
+                        .Ok(prev) => prev,
+                        .Err(e) => fail e,
+                    }
+                },
+            }
+        },
+        other => {
+            doc = move other
+            fail .InvalidPointer
+        },
+    }
+}
+
+/// Apply RFC 6902 `add`.
+@inline
+priv fn op_add(mut doc: JsonValue, path: PointerBuf, move value: JsonValue) -> Option<JsonValue> fails { PatchErrorKind } {
+    let slot: Option<JsonValue> = .Some(move value)
+    doc_try_add(mut doc, path.as_str(), 0u64, mut slot)?
+}
+
+/// Apply RFC 6902 `move` with atomic self-restore if `add` fails after `remove`.
+priv fn op_move(mut doc: JsonValue, from: PointerBuf, path: PointerBuf) -> Option<JsonValue> fails { PatchErrorKind } {
+    if from.is_proper_prefix_of(path) {
+        fail .CannotMoveInsideItself
+    }
+    if from == path {
+        if from.resolve(doc) is .None {
+            fail .InvalidFromPointer
+        }
+        return .None
+    }
+    let val: JsonValue = try {
+        doc_remove(mut doc, from.as_str(), 0u64, false)?
+    } catch {
+        PatchErrorKind.InvalidPointer => fail .InvalidFromPointer,
+        e => fail e,
+    }
+    let slot: Option<JsonValue> = .Some(move val)
+    try {
+        doc_try_add(mut doc, path.as_str(), 0u64, mut slot)?
+    } catch {
+        err => {
+            // Put removed value back at `from` so doc stays consistent before rolling back earlier ops.
+            let restore_ok: bool = try {
+                let _ = doc_try_add(mut doc, from.as_str(), 0u64, mut slot)?
+                true
+            } catch {
+                PatchErrorKind.InvalidPointer
+                    | PatchErrorKind.InvalidFromPointer
+                    | PatchErrorKind.TestFailed
+                    | PatchErrorKind.CannotMoveInsideItself => false,
+            }
+            let _ = restore_ok
+            fail err
+        },
+    }
+}
+
+/// Apply RFC 6902 `copy`.
+priv fn op_copy(mut doc: JsonValue, from: PointerBuf, path: PointerBuf) -> Option<JsonValue> fails { PatchErrorKind } {
+    let cloned: JsonValue = match from.resolve(doc) {
+        .Some(v) => v.to_owned(),
+        .None => fail .InvalidFromPointer,
+    }
+    let slot: Option<JsonValue> = .Some(move cloned)
+    doc_try_add(mut doc, path.as_str(), 0u64, mut slot)?
+}
+
+/// Apply RFC 6902 `test` with zero heap allocations.
+@inline
+pub fn test_value(doc: JsonValue, path: PointerBuf, expected: JsonValue) fails { PatchErrorKind } {
+    match path.resolve(doc) {
+        .Some(target) => {
+            if !JsonValue.json_eq(target, expected) {
+                fail .TestFailed
+            }
+        },
+        .None => fail .InvalidPointer,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Transactional Undo Stack (`patch`) & Direct Hot Path (`patch_unsafe`)
+// ---------------------------------------------------------------------------
+
+priv enum UndoOp {
+    Add { path: PointerBuf, value: JsonValue },
+    Remove { path: PointerBuf },
+    Replace { path: PointerBuf, value: JsonValue },
+    UndoMove { from: PointerBuf, path: PointerBuf },
+}
+
+priv fn undo_all(mut doc: JsonValue, mut stack: Vec<UndoOp>) {
+    loop {
+        let .Some(uop) = stack.try_pop() else { break }
+        let step_ok: bool = match move uop {
+            .Add { path, value } => try {
+                let _ = op_add(mut doc, path, move value)?
+                true
+            } catch {
+                PatchErrorKind.InvalidPointer
+                    | PatchErrorKind.InvalidFromPointer
+                    | PatchErrorKind.TestFailed
+                    | PatchErrorKind.CannotMoveInsideItself => false,
+            },
+            .Remove { path } => try {
+                let _ = doc_remove(mut doc, path.as_str(), 0u64, true)?
+                true
+            } catch {
+                PatchErrorKind.InvalidPointer
+                    | PatchErrorKind.InvalidFromPointer
+                    | PatchErrorKind.TestFailed
+                    | PatchErrorKind.CannotMoveInsideItself => false,
+            },
+            .Replace { path, value } => try {
+                let _ = doc_replace(mut doc, path.as_str(), 0u64, move value)?
+                true
+            } catch {
+                PatchErrorKind.InvalidPointer
+                    | PatchErrorKind.InvalidFromPointer
+                    | PatchErrorKind.TestFailed
+                    | PatchErrorKind.CannotMoveInsideItself => false,
+            },
+            .UndoMove { from, path } => try {
+                let val: JsonValue = doc_remove(mut doc, from.as_str(), 0u64, true)?
+                let _ = op_add(mut doc, path, move val)?
+                true
+            } catch {
+                PatchErrorKind.InvalidPointer
+                    | PatchErrorKind.InvalidFromPointer
+                    | PatchErrorKind.TestFailed
+                    | PatchErrorKind.CannotMoveInsideItself => false,
+            },
+        }
+        let _ = step_ok
+    }
+}
+
+priv fn apply_ops(
+    mut doc: JsonValue,
+    ops: Vec<PatchOperation>,
+    record_undo: bool,
+    mut undo_stack: Vec<UndoOp>,
+) fails { PatchError } {
+    let n: u64 = ops.len()
+    let i: u64 = 0u64
+    while i < n {
+        match ops[i] {
+            .Add(op) => {
+                let prev: Option<JsonValue> = try {
+                    op_add(mut doc, op.path, op.value.clone())?
+                } catch {
+                    kind => fail PatchError.new(i, op.path.clone(), kind),
+                }
+                if record_undo {
+                    match move prev {
+                        .None => undo_stack.push(.Remove { path: op.path.clone() }),
+                        .Some(v) => undo_stack.push(.Add { path: op.path.clone(), value: move v }),
+                    }
+                }
+            },
+            .Remove(op) => {
+                let prev: JsonValue = try {
+                    doc_remove(mut doc, op.path.as_str(), 0u64, false)?
+                } catch {
+                    kind => fail PatchError.new(i, op.path.clone(), kind),
+                }
+                if record_undo {
+                    undo_stack.push(.Add { path: op.path.clone(), value: move prev })
+                }
+            },
+            .Replace(op) => {
+                let prev: JsonValue = try {
+                    doc_replace(mut doc, op.path.as_str(), 0u64, op.value.clone())?
+                } catch {
+                    kind => fail PatchError.new(i, op.path.clone(), kind),
+                }
+                if record_undo {
+                    undo_stack.push(.Replace { path: op.path.clone(), value: move prev })
+                }
+            },
+            .Move(op) => {
+                let prev: Option<JsonValue> = try {
+                    op_move(mut doc, op.from, op.path)?
+                } catch {
+                    kind => fail PatchError.new(i, op.path.clone(), kind),
+                }
+                if record_undo {
+                    match move prev {
+                        .Some(prev_val) => {
+                            let moved: JsonValue = match op.path.resolve(doc) {
+                                .Some(v) => v.to_owned(),
+                                .None => .Null,
+                            }
+                            undo_stack.push(.Add { path: op.from.clone(), value: move moved })
+                            undo_stack.push(.Replace { path: op.path.clone(), value: move prev_val })
+                        },
+                        .None => {
+                            if op.from != op.path {
+                                undo_stack.push(.UndoMove { from: op.path.clone(), path: op.from.clone() })
+                            }
+                        },
+                    }
+                }
+            },
+            .Copy(op) => {
+                let prev: Option<JsonValue> = try {
+                    op_copy(mut doc, op.from, op.path)?
+                } catch {
+                    kind => fail PatchError.new(i, op.path.clone(), kind),
+                }
+                if record_undo {
+                    match move prev {
+                        .None => undo_stack.push(.Remove { path: op.path.clone() }),
+                        .Some(v) => undo_stack.push(.Add { path: op.path.clone(), value: move v }),
+                    }
+                }
+            },
+            .Test(op) => {
+                try {
+                    test_value(doc, op.path, op.value)?
+                } catch {
+                    kind => fail PatchError.new(i, op.path.clone(), kind),
+                }
+            },
+        }
+        i += 1u64
+    }
+}
+
+/// Apply an RFC 6902 [[Patch]] to `doc` atomically (parity with `json_patch::patch`).
+/// If any operation fails, all earlier mutations are reverted so `doc` remains identical
+/// to its pre-patch state.
+pub fn patch(mut doc: JsonValue, p: Patch) fails { PatchError } {
+    let undo_stack: Vec<UndoOp> = Vec.with_capacity<UndoOp>(p.ops.len())
+    let res: Result<(), PatchError> = try {
+        apply_ops(mut doc, p.ops, true, mut undo_stack)?
+    }
+    match move res {
+        .Ok(_) => {},
+        .Err(err) => {
+            undo_all(mut doc, mut undo_stack)
+            fail err
+        },
+    }
+}
+
+/// Apply an RFC 6902 [[Patch]] to `doc` in place without recording an undo stack
+/// (parity with `json_patch::patch_unsafe`). If an operation fails partway through,
+/// earlier mutations remain applied.
+pub fn patch_unsafe(mut doc: JsonValue, p: Patch) fails { PatchError } {
+    let empty_undo: Vec<UndoOp> = []
+    apply_ops(mut doc, p.ops, false, mut empty_undo)?
+}

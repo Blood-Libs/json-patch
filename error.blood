@@ -1,0 +1,105 @@
+/// Structured error types for RFC 6901 JSON Pointer, RFC 8259 JSON codec,
+/// and RFC 6902 JSON Patch operations (matching `json-patch 6.0.0` + `jsonptr 0.8.2`).
+namespace json_patch
+
+/// Reason a JSON Pointer string or array index token failed RFC 6901 validation.
+@derive(Copy, Eq, Show)
+pub enum PointerErrorKind {
+    /// Non-empty pointer did not begin with `'/'`.
+    MissingLeadingSlash,
+    /// Encountered `'~'` not immediately followed by `'0'` or `'1'`.
+    InvalidEscape,
+    /// Array index token was not `"-"`, `"0"`, or `[1-9][0-9]*` fitting in `u64`.
+    InvalidIndex,
+    /// Array index exceeded the allowed bounds for the target array.
+    IndexOutOfBounds,
+}
+
+/// Error returned when parsing a JSON Pointer or array index token.
+@derive(Copy, Eq, Show)
+pub struct PointerError {
+    pub kind: PointerErrorKind,
+    pub offset: u64,
+}
+
+/// Construct a [[PointerError]].
+pub fn PointerError.new(kind: PointerErrorKind, offset: u64) -> PointerError {
+    PointerError { kind, offset }
+}
+
+/// Category of RFC 8259 JSON parsing or RFC 6902 Patch decoding error.
+@derive(Copy, Eq, Show)
+pub enum JsonErrorKind {
+    Syntax,
+    UnexpectedEof,
+    TrailingData,
+    InvalidNumber,
+    InvalidString,
+    MaxDepthExceeded,
+    InvalidPatch,
+}
+
+/// Error returned when parsing RFC 8259 JSON documents or RFC 6902 patch arrays.
+@derive(Eq, Show)
+pub struct JsonError {
+    pub kind: JsonErrorKind,
+    pub offset: u64,
+    pub message: str,
+}
+
+/// Construct a [[JsonError]].
+pub fn JsonError.new(kind: JsonErrorKind, offset: u64, message: str) -> JsonError {
+    JsonError { kind, offset, message: message.clone() }
+}
+
+/// Kind of error encountered while applying an RFC 6902 JSON Patch operation
+/// (parity with `json_patch::PatchErrorKind`).
+@derive(Copy, Eq, Show)
+pub enum PatchErrorKind {
+    /// `test` operation failed because values did not match.
+    TestFailed,
+    /// `from` JSON pointer in a `move` or `copy` operation was invalid or absent.
+    InvalidFromPointer,
+    /// `path` JSON pointer was invalid, absent, or out of bounds.
+    InvalidPointer,
+    /// `move` operation failed because `path` is a proper child of `from`.
+    CannotMoveInsideItself,
+}
+
+/// Human-readable description of [[PatchErrorKind]] matching `json-patch 6.0.0`.
+pub fn PatchErrorKind.message(kind: PatchErrorKind) -> str {
+    match kind {
+        .TestFailed => "value did not match",
+        .InvalidFromPointer => "\"from\" path is invalid",
+        .InvalidPointer => "path is invalid",
+        .CannotMoveInsideItself => "cannot move the value inside itself",
+    }
+}
+
+/// Error returned when applying a JSON Patch fails (parity with `json_patch::PatchError`).
+@derive(Eq, Show)
+pub struct PatchError {
+    /// Zero-based index of the operation that failed.
+    pub operation: u64,
+    /// `path` of the failed operation.
+    pub path: PointerBuf,
+    /// Kind of failure.
+    pub kind: PatchErrorKind,
+}
+
+/// Construct a [[PatchError]].
+pub fn PatchError.new(operation: u64, move path: PointerBuf, kind: PatchErrorKind) -> PatchError {
+    PatchError { operation, path: move path, kind }
+}
+
+/// Format `PatchError` matching `json-patch 6.0.0`:
+/// `"operation '/{operation}' failed at path '{path}': {kind}"`.
+pub fn PatchError.format(err: PatchError) -> str {
+    let out: str = "operation '/"
+    std.text.push_u64(mut out, err.operation)
+    out.push("' failed at path '")
+    out.push(err.path.as_str())
+    out.push("': ")
+    out.push(err.kind.message())
+    out
+}

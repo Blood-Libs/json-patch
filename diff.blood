@@ -1,0 +1,120 @@
+/// Structural RFC 6902 JSON Diff (`diff`) with full semantic parity against `json-patch 6.0.0`.
+/// Uses a single reusable `std.bytes.Bytes` path buffer with in-place truncation so unchanged
+/// subtrees perform zero heap allocations while traversing the document tree.
+namespace json_patch
+
+/// Snapshot the current RFC 6901 validated path bytes into an owned [[PointerBuf]].
+@inline
+priv fn snapshot_pointer(path_buf: std.bytes.Bytes) -> PointerBuf {
+    if path_buf.is_empty() {
+        return PointerBuf.new()
+    }
+    let s: str = path_buf.to_str() ?? ""
+    pointer_from_validated_owned(move s)
+}
+
+priv fn diff_impl(
+    left: JsonValue,
+    right: JsonValue,
+    mut path_buf: std.bytes.Bytes,
+    mut ops: Vec<PatchOperation>,
+) {
+    match left {
+        .Object(lo) => match right {
+            .Object(ro) => {
+                diff_object(lo, ro, mut path_buf, mut ops)
+                return
+            },
+            _ => {},
+        },
+        .Array(la) => match right {
+            .Array(ra) => {
+                diff_array(la, ra, mut path_buf, mut ops)
+                return
+            },
+            _ => {},
+        },
+        _ => {},
+    }
+    if left == right {
+        return
+    }
+    ops.push(.Replace(ReplaceOperation {
+        path: snapshot_pointer(path_buf),
+        value: right.clone(),
+    }))
+}
+
+priv fn diff_array(
+    left: Vec<JsonValue>,
+    right: Vec<JsonValue>,
+    mut path_buf: std.bytes.Bytes,
+    mut ops: Vec<PatchOperation>,
+) {
+    let ln: u64 = left.len()
+    let rn: u64 = right.len()
+    let max_len: u64 = if ln > rn { ln } else { rn }
+    let shift: u64 = 0u64
+    let idx: u64 = 0u64
+    while idx < max_len {
+        let saved: u64 = path_buf.len()
+        path_buf.push_byte('/')
+        path_buf.push_u64(idx - shift)
+        if idx < ln && idx < rn {
+            diff_impl(left[idx], right[idx], mut path_buf, mut ops)
+        } else if idx < ln {
+            shift += 1u64
+            ops.push(.Remove(RemoveOperation { path: snapshot_pointer(path_buf) }))
+        } else {
+            ops.push(.Add(AddOperation {
+                path: snapshot_pointer(path_buf),
+                value: right[idx].clone(),
+            }))
+        }
+        path_buf.truncate(saved)
+        idx += 1u64
+    }
+}
+
+priv fn diff_object(
+    left: JsonObject,
+    right: JsonObject,
+    mut path_buf: std.bytes.Bytes,
+    mut ops: Vec<PatchOperation>,
+) {
+    // Add or recursively diff keys present in `right` (in ascending sorted key order).
+    right.for_each { key, rval =>
+        let saved: u64 = path_buf.len()
+        path_buf.push_byte('/')
+        encode_token_into(key, mut path_buf)
+        match left.get_view(key) {
+            .Some(lval) => diff_impl(lval, rval, mut path_buf, mut ops),
+            .None => ops.push(.Add(AddOperation {
+                path: snapshot_pointer(path_buf),
+                value: rval.clone(),
+            })),
+        }
+        path_buf.truncate(saved)
+    }
+
+    // Remove keys present in `left` but absent in `right` (in ascending sorted key order).
+    left.for_each { key, _lval =>
+        if !right.contains_key(key) {
+            let saved: u64 = path_buf.len()
+            path_buf.push_byte('/')
+            encode_token_into(key, mut path_buf)
+            ops.push(.Remove(RemoveOperation { path: snapshot_pointer(path_buf) }))
+            path_buf.truncate(saved)
+        }
+    }
+}
+
+/// Compute a minimal RFC 6902 [[Patch]] transforming `left` into `right`
+/// (parity with `json_patch::diff`).
+/// Guarantees `patch(mut left.clone(), diff(left, right)) == right` for all JSON documents.
+pub fn diff(left: JsonValue, right: JsonValue) -> Patch {
+    let ops: Vec<PatchOperation> = []
+    let path_buf: std.bytes.Bytes = std.bytes.Bytes.with_capacity(64u64)
+    diff_impl(left, right, mut path_buf, mut ops)
+    Patch { ops: move ops }
+}

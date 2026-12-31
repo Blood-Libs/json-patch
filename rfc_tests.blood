@@ -1,0 +1,396 @@
+/// Official specification compliance tests:
+/// - RFC 6901 Section 5 JSON Pointer examples & strict syntax/index rules
+/// - RFC 6902 Appendix A.1 through A.16 complete test vectors
+/// - RFC 7396 Section 3 & Appendix A.1 through A.15 complete test vectors
+namespace json_patch
+
+// ===========================================================================
+// RFC 6901 — JSON Pointer Official Examples & Validation
+// ===========================================================================
+
+test "rfc6901_section5_all_examples" {
+    let doc: JsonValue = parse_json(r#"{
+        "foo": ["bar", "baz"],
+        "": 0,
+        "a/b": 1,
+        "c%d": 2,
+        "e^f": 3,
+        "g|h": 4,
+        "i\\j": 5,
+        "k\"l": 6,
+        " ": 7,
+        "m~n": 8
+    }"#)?
+
+    // "" -> whole document
+    let .Some(root) = resolve_pointer(doc, "")? else { assert false }
+    assert root.to_owned() == doc
+
+    // "/foo" -> ["bar", "baz"]
+    let .Some(foo) = resolve_pointer(doc, "/foo")? else { assert false }
+    assert foo.to_owned() == parse_json("[\"bar\",\"baz\"]")?
+
+    // "/foo/0" -> "bar"
+    let .Some(foo0) = resolve_pointer(doc, "/foo/0")? else { assert false }
+    assert foo0.as_str_view() == .Some("bar")
+
+    // "/" -> 0
+    let .Some(empty_k) = resolve_pointer(doc, "/")? else { assert false }
+    assert empty_k.as_u64() == .Some(0u64)
+
+    // "/a~1b" -> 1
+    let .Some(slash_k) = resolve_pointer(doc, "/a~1b")? else { assert false }
+    assert slash_k.as_u64() == .Some(1u64)
+
+    // "/c%d" -> 2
+    let .Some(pct_k) = resolve_pointer(doc, "/c%d")? else { assert false }
+    assert pct_k.as_u64() == .Some(2u64)
+
+    // "/e^f" -> 3
+    let .Some(caret_k) = resolve_pointer(doc, "/e^f")? else { assert false }
+    assert caret_k.as_u64() == .Some(3u64)
+
+    // "/g|h" -> 4
+    let .Some(pipe_k) = resolve_pointer(doc, "/g|h")? else { assert false }
+    assert pipe_k.as_u64() == .Some(4u64)
+
+    // "/i\\j" -> 5
+    let .Some(bs_k) = resolve_pointer(doc, "/i\\j")? else { assert false }
+    assert bs_k.as_u64() == .Some(5u64)
+
+    // "/k\"l" -> 6
+    let .Some(qt_k) = resolve_pointer(doc, "/k\"l")? else { assert false }
+    assert qt_k.as_u64() == .Some(6u64)
+
+    // "/ " -> 7
+    let .Some(sp_k) = resolve_pointer(doc, "/ ")? else { assert false }
+    assert sp_k.as_u64() == .Some(7u64)
+
+    // "/m~0n" -> 8
+    let .Some(tilde_k) = resolve_pointer(doc, "/m~0n")? else { assert false }
+    assert tilde_k.as_u64() == .Some(8u64)
+}
+
+test "rfc6901_validation_and_escape_ordering" {
+    assert is_valid_pointer("")
+    assert is_valid_pointer("/")
+    assert is_valid_pointer("//")
+    assert is_valid_pointer("/~0")
+    assert is_valid_pointer("/~1")
+    assert is_valid_pointer("/~01")
+    assert is_valid_pointer("/~10")
+    assert is_valid_pointer("/a~0b~1c")
+
+    // Missing leading slash
+    assert !is_valid_pointer("foo")
+    assert !is_valid_pointer("0")
+    assert !is_valid_pointer("~0")
+
+    // Invalid tilde escapes
+    assert !is_valid_pointer("/~")
+    assert !is_valid_pointer("/~2")
+    assert !is_valid_pointer("/~a")
+    assert !is_valid_pointer("/a~/b")
+    assert !is_valid_pointer("/a/b~")
+
+    // Escape ordering: ~01 -> "~1" (NOT "/"), ~10 -> "/0", ~00 -> "~0"
+    assert decode_token("~01") == "~1"
+    assert decode_token("~10") == "/0"
+    assert decode_token("~00") == "~0"
+    assert decode_token("~11") == "/1"
+    assert encode_token("~1") == "~01"
+    assert encode_token("/0") == "~10"
+    assert encode_token("a/b~c") == "a~1b~0c"
+
+    // Token-aware prefix checks
+    let p_a: PointerBuf = PointerBuf.parse("/a")?
+    let p_ab: PointerBuf = PointerBuf.parse("/ab")?
+    let p_a_b: PointerBuf = PointerBuf.parse("/a/b")?
+    let p_a_empty: PointerBuf = PointerBuf.parse("/a/")?
+    let p_root: PointerBuf = PointerBuf.root()
+
+    assert p_a_b.starts_with(p_a)
+    assert p_a_empty.starts_with(p_a)
+    assert !p_ab.starts_with(p_a)
+    assert p_a.starts_with(p_root)
+    assert p_root.starts_with(p_root)
+    assert p_a.is_proper_prefix_of(p_a_b)
+    assert !p_a.is_proper_prefix_of(p_a)
+    assert !p_a.is_proper_prefix_of(p_ab)
+    assert p_root.is_proper_prefix_of(p_a)
+    assert !p_root.is_proper_prefix_of(p_root)
+}
+
+test "rfc6901_array_index_strict_validation" {
+    assert parse_array_index("-")? == .Next
+    assert parse_array_index("0")? == .Index(0u64)
+    assert parse_array_index("1")? == .Index(1u64)
+    assert parse_array_index("42")? == .Index(42u64)
+    assert parse_array_index("18446744073709551615")? == .Index(std.u64.MAX)
+
+    let bad_indices: [str; 10] = [
+        "", "00", "01", "0123", "+0", "+1", "-0", "-1", "1a", "18446744073709551616",
+    ]
+    let i: u64 = 0u64
+    while i < 10u64 {
+        let ok: bool = try {
+            let _ = parse_array_index(bad_indices[i])?
+            true
+        } catch {
+            PointerError { .. } => false,
+        }
+        assert !ok
+        i += 1u64
+    }
+}
+
+// ===========================================================================
+// RFC 6902 — Appendix A Complete Test Vectors (A.1 .. A.16)
+// ===========================================================================
+
+test "rfc6902_a01_adding_object_member" {
+    let doc: JsonValue = parse_json("{\"foo\": \"bar\"}")?
+    let p: Patch = Patch.parse("[{\"op\": \"add\", \"path\": \"/baz\", \"value\": \"qux\"}]")?
+    patch(mut doc, p)?
+    assert doc == parse_json("{\"baz\": \"qux\", \"foo\": \"bar\"}")?
+}
+
+test "rfc6902_a02_adding_array_element" {
+    let doc: JsonValue = parse_json("{\"foo\": [\"bar\", \"baz\"]}")?
+    let p: Patch = Patch.parse("[{\"op\": \"add\", \"path\": \"/foo/1\", \"value\": \"qux\"}]")?
+    patch(mut doc, p)?
+    assert doc == parse_json("{\"foo\": [\"bar\", \"qux\", \"baz\"]}")?
+}
+
+test "rfc6902_a03_removing_object_member" {
+    let doc: JsonValue = parse_json("{\"baz\": \"qux\", \"foo\": \"bar\"}")?
+    let p: Patch = Patch.parse("[{\"op\": \"remove\", \"path\": \"/baz\"}]")?
+    patch(mut doc, p)?
+    assert doc == parse_json("{\"foo\": \"bar\"}")?
+}
+
+test "rfc6902_a04_removing_array_element" {
+    let doc: JsonValue = parse_json("{\"foo\": [\"bar\", \"qux\", \"baz\"]}")?
+    let p: Patch = Patch.parse("[{\"op\": \"remove\", \"path\": \"/foo/1\"}]")?
+    patch(mut doc, p)?
+    assert doc == parse_json("{\"foo\": [\"bar\", \"baz\"]}")?
+}
+
+test "rfc6902_a05_replacing_value" {
+    let doc: JsonValue = parse_json("{\"baz\": \"qux\", \"foo\": \"bar\"}")?
+    let p: Patch = Patch.parse("[{\"op\": \"replace\", \"path\": \"/baz\", \"value\": \"boo\"}]")?
+    patch(mut doc, p)?
+    assert doc == parse_json("{\"baz\": \"boo\", \"foo\": \"bar\"}")?
+}
+
+test "rfc6902_a06_moving_value" {
+    let doc: JsonValue = parse_json("""
+    {
+        "foo": {"bar": "baz", "waldo": "fred"},
+        "qux": {"corge": "grault"}
+    }
+    """)?
+    let p: Patch = Patch.parse("[{\"op\": \"move\", \"from\": \"/foo/waldo\", \"path\": \"/qux/thud\"}]")?
+    patch(mut doc, p)?
+    assert doc == parse_json("""
+    {
+        "foo": {"bar": "baz"},
+        "qux": {"corge": "grault", "thud": "fred"}
+    }
+    """)?
+}
+
+test "rfc6902_a07_moving_array_element" {
+    let doc: JsonValue = parse_json("{\"foo\": [\"all\", \"grass\", \"cows\", \"eat\"]}")?
+    let p: Patch = Patch.parse("[{\"op\": \"move\", \"from\": \"/foo/1\", \"path\": \"/foo/3\"}]")?
+    patch(mut doc, p)?
+    assert doc == parse_json("{\"foo\": [\"all\", \"cows\", \"eat\", \"grass\"]}")?
+}
+
+test "rfc6902_a08_testing_value_success" {
+    let doc: JsonValue = parse_json("{\"baz\": \"qux\", \"foo\": [\"a\", 2, \"c\"]}")?
+    let p: Patch = Patch.parse("""
+    [
+        {"op": "test", "path": "/baz", "value": "qux"},
+        {"op": "test", "path": "/foo/1", "value": 2}
+    ]
+    """)?
+    patch(mut doc, p)?
+    assert doc == parse_json("{\"baz\": \"qux\", \"foo\": [\"a\", 2, \"c\"]}")?
+}
+
+test "rfc6902_a09_testing_value_error" {
+    let doc: JsonValue = parse_json("{\"baz\": \"qux\"}")?
+    let orig: JsonValue = doc.clone()
+    let p: Patch = Patch.parse("[{\"op\": \"test\", \"path\": \"/baz\", \"value\": \"bar\"}]")?
+    let err_kind: Option<PatchErrorKind> = try {
+        patch(mut doc, p)?
+        .None
+    } catch {
+        PatchError { kind, operation, .. } => {
+            assert operation == 0u64
+            .Some(kind)
+        },
+    }
+    assert err_kind == .Some(.TestFailed)
+    assert doc == orig
+}
+
+test "rfc6902_a10_adding_nested_member_object" {
+    let doc: JsonValue = parse_json("{\"foo\": \"bar\"}")?
+    let p: Patch = Patch.parse("[{\"op\": \"add\", \"path\": \"/child\", \"value\": {\"grandchild\": {}}}]")?
+    patch(mut doc, p)?
+    assert doc == parse_json("{\"foo\": \"bar\", \"child\": {\"grandchild\": {}}}")?
+}
+
+test "rfc6902_a11_ignoring_unrecognized_elements" {
+    let doc: JsonValue = parse_json("{\"foo\": \"bar\"}")?
+    let p: Patch = Patch.parse("[{\"op\": \"add\", \"path\": \"/baz\", \"value\": \"qux\", \"xyz\": 123}]")?
+    patch(mut doc, p)?
+    assert doc == parse_json("{\"foo\": \"bar\", \"baz\": \"qux\"}")?
+}
+
+test "rfc6902_a12_adding_to_nonexistent_target" {
+    let doc: JsonValue = parse_json("{\"foo\": \"bar\"}")?
+    let orig: JsonValue = doc.clone()
+    let p: Patch = Patch.parse("[{\"op\": \"add\", \"path\": \"/baz/bat\", \"value\": \"qux\"}]")?
+    let err_kind: Option<PatchErrorKind> = try {
+        patch(mut doc, p)?
+        .None
+    } catch {
+        PatchError { kind, .. } => .Some(kind),
+    }
+    assert err_kind == .Some(.InvalidPointer)
+    assert doc == orig
+}
+
+test "rfc6902_a13_invalid_json_patch_document" {
+    // RFC 6902 A.13: `[{"op": "add", "path": "/baz", "value": "qux", "op": "remove"}]`
+    // In RFC 8259 / serde_json, duplicate key "op" resolves to last value ("remove"),
+    // which then fails when trying to remove non-existent "/baz"; also test missing value.
+    let doc: JsonValue = parse_json("{\"foo\": \"bar\"}")?
+    let p: Patch = Patch.parse("[{\"op\": \"add\", \"path\": \"/baz\", \"value\": \"qux\", \"op\": \"remove\"}]")?
+    let failed: bool = try {
+        patch(mut doc, p)?
+        false
+    } catch {
+        PatchError { kind, .. } => kind == .InvalidPointer,
+    }
+    assert failed
+
+    // Missing required "value" on "add" fails patch parsing.
+    let parse_failed: bool = try {
+        let _ = Patch.parse("[{\"op\": \"add\", \"path\": \"/baz\"}]")?
+        false
+    } catch {
+        JsonError { kind, .. } => kind == .InvalidPatch,
+    }
+    assert parse_failed
+}
+
+test "rfc6902_a14_tilde_escape_ordering" {
+    let doc: JsonValue = parse_json("{\"/\": 9, \"~1\": 10}")?
+    let p: Patch = Patch.parse("[{\"op\": \"test\", \"path\": \"/~01\", \"value\": 10}]")?
+    patch(mut doc, p)?
+}
+
+test "rfc6902_a15_comparing_strings_and_numbers" {
+    let doc: JsonValue = parse_json("{\"/\": 9, \"~1\": 10}")?
+    let p: Patch = Patch.parse("[{\"op\": \"test\", \"path\": \"/~01\", \"value\": \"10\"}]")?
+    let err_kind: Option<PatchErrorKind> = try {
+        patch(mut doc, p)?
+        .None
+    } catch {
+        PatchError { kind, .. } => .Some(kind),
+    }
+    assert err_kind == .Some(.TestFailed)
+}
+
+test "rfc6902_a16_adding_array_value_dash" {
+    let doc: JsonValue = parse_json("{\"foo\": [\"bar\"]}")?
+    let p: Patch = Patch.parse("[{\"op\": \"add\", \"path\": \"/foo/-\", \"value\": [\"abc\", \"def\"]}]")?
+    patch(mut doc, p)?
+    assert doc == parse_json("{\"foo\": [\"bar\", [\"abc\", \"def\"]]}")?
+}
+
+// ===========================================================================
+// RFC 7396 — Section 3 & Appendix A Complete Test Vectors (A.1 .. A.15)
+// ===========================================================================
+
+priv fn assert_merge(target: str, patch_str: str, expected: str) fails { JsonError } {
+    let doc: JsonValue = parse_json(target)?
+    let p: JsonValue = parse_json(patch_str)?
+    let want: JsonValue = parse_json(expected)?
+    merge(mut doc, p)
+    assert doc == want
+}
+
+test "rfc7396_section3_main_example" {
+    assert_merge(
+        """
+        {
+            "title": "Goodbye!",
+            "author": {
+                "givenName": "John",
+                "familyName": "Doe"
+            },
+            "tags": ["example", "sample"],
+            "content": "This will be unchanged"
+        }
+        """,
+        """
+        {
+            "title": "Hello!",
+            "phoneNumber": "+01-123-456-7890",
+            "author": {
+                "familyName": null
+            },
+            "tags": ["example"]
+        }
+        """,
+        """
+        {
+            "title": "Hello!",
+            "phoneNumber": "+01-123-456-7890",
+            "author": {
+                "givenName": "John"
+            },
+            "tags": ["example"],
+            "content": "This will be unchanged"
+        }
+        """,
+    )?
+}
+
+test "rfc7396_appendix_a_all_15_vectors" {
+    // A.1
+    assert_merge("{\"a\":\"b\"}", "{\"a\":\"c\"}", "{\"a\":\"c\"}")?
+    // A.2
+    assert_merge("{\"a\":\"b\"}", "{\"b\":\"c\"}", "{\"a\":\"b\",\"b\":\"c\"}")?
+    // A.3
+    assert_merge("{\"a\":\"b\"}", "{\"a\":null}", "{}")?
+    // A.4
+    assert_merge("{\"a\":\"b\",\"b\":\"c\"}", "{\"a\":null}", "{\"b\":\"c\"}")?
+    // A.5
+    assert_merge("{\"a\":[\"b\"]}", "{\"a\":\"c\"}", "{\"a\":\"c\"}")?
+    // A.6
+    assert_merge("{\"a\":\"c\"}", "{\"a\":[\"b\"]}", "{\"a\":[\"b\"]}")?
+    // A.7
+    assert_merge("{\"a\":{\"b\":\"c\"}}", "{\"a\":{\"b\":\"d\",\"c\":null}}", "{\"a\":{\"b\":\"d\"}}")?
+    // A.8
+    assert_merge("{\"a\":[{\"b\":\"c\"}]}", "{\"a\":[1]}", "{\"a\":[1]}")?
+    // A.9
+    assert_merge("[\"a\",\"b\"]", "[\"c\",\"d\"]", "[\"c\",\"d\"]")?
+    // A.10
+    assert_merge("{\"a\":\"b\"}", "[\"c\"]", "[\"c\"]")?
+    // A.11
+    assert_merge("{\"a\":\"foo\"}", "null", "null")?
+    // A.12
+    assert_merge("{\"a\":\"foo\"}", "\"bar\"", "\"bar\"")?
+    // A.13
+    assert_merge("{\"e\":null}", "{\"a\":1}", "{\"e\":null,\"a\":1}")?
+    // A.14
+    assert_merge("[1,2]", "{\"a\":\"b\",\"c\":null}", "{\"a\":\"b\"}")?
+    // A.15
+    assert_merge("{}", "{\"a\":{\"bb\":{\"ccc\":null}}}", "{\"a\":{\"bb\":{}}}")?
+}

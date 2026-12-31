@@ -1,0 +1,68 @@
+/// RFC 7396 JSON Merge Patch (`merge`) with full semantic parity against `json-patch 6.0.0`.
+namespace json_patch
+
+/// Recursively merge `patch_val` into `doc` in place per RFC 7396:
+/// - If `patch_val` is not a JSON object, `doc` is replaced by a clone of `patch_val`.
+/// - Otherwise `doc` becomes an empty object if it is not already an object, then for every
+///   `(key, value)` in `patch_val`:
+///   - `null` removes `key` from `doc`.
+///   - any non-null value is recursively merged into `doc[key]` (stripping nested `null`s even
+///     when `key` was not previously present in `doc`).
+pub fn merge(mut doc: JsonValue, patch_val: JsonValue) {
+    match patch_val {
+        .Object(pobj) => {
+            let taken: JsonValue = std.mem.replace<JsonValue>(mut doc, .Null)
+            let dobj: JsonObject = match move taken {
+                .Object(o) => o,
+                _ => JsonObject.new(),
+            }
+
+            pobj.for_each { key, pval =>
+                if pval.is_null() {
+                    let _ = dobj.remove(key)
+                } else if pval.is_object() {
+                    merge_object_key(mut dobj, key, pval)
+                } else {
+                    let _ = dobj.insert(key.clone(), pval.clone())
+                }
+            }
+
+            doc = .Object(move dobj)
+        },
+        _ => {
+            doc = patch_val.clone()
+        },
+    }
+}
+
+/// Merge an object `pval` into `dobj[key]` in place without cloning existing subtrees.
+priv fn merge_object_key(mut dobj: JsonObject, key: str, pval: JsonValue) {
+    let repr: ObjectRepr = std.mem.replace<ObjectRepr>(mut dobj.repr, .Small([]))
+    match move repr {
+        .Small(entries) => {
+            let (found, idx): (bool, u64) = small_search_str(entries, key)
+            if found {
+                merge(mut entries[idx].value, pval)
+                dobj.repr = .Small(move entries)
+                return
+            }
+            dobj.repr = .Small(move entries)
+            let fresh: JsonValue = .Object(JsonObject.new())
+            merge(mut fresh, pval)
+            let _ = dobj.insert(key.clone(), move fresh)
+        },
+        .Large(b) => {
+            if b[0u64].contains(key) {
+                let child: JsonValue = b[0u64].replace(key.clone(), .Null) ?? .Null
+                merge(mut child, pval)
+                b[0u64].insert(key.clone(), move child)
+                dobj.repr = .Large(move b)
+                return
+            }
+            let fresh: JsonValue = .Object(JsonObject.new())
+            merge(mut fresh, pval)
+            b[0u64].insert(key.clone(), move fresh)
+            dobj.repr = .Large(move b)
+        },
+    }
+}

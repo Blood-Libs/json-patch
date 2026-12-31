@@ -1,0 +1,371 @@
+/// Zero-allocation `@budget(max_heap_allocs: 0)` proofs, `std.Tape` property tests,
+/// and zero-trap fuzzing suites for `json_patch`.
+namespace json_patch
+
+// ===========================================================================
+// 1. `@budget(max_heap_allocs: 0)` Zero-Allocation Proofs
+// ===========================================================================
+
+@budget(max_heap_allocs: 0)
+priv fn proof_zero_alloc_pointer_validation() -> u64 {
+    let valid: u64 = 0u64
+    if is_valid_pointer("") { valid += 1u64 }
+    if is_valid_pointer("/spec/template/spec/containers/0/env/3/value") { valid += 1u64 }
+    if is_valid_pointer("/metadata/annotations/kubernetes.io~1ingress.class~0v2") { valid += 1u64 }
+    if !is_valid_pointer("missing_slash") { valid += 1u64 }
+    if !is_valid_pointer("/bad~2escape") { valid += 1u64 }
+    if !is_valid_pointer("/trailing~") { valid += 1u64 }
+    valid
+}
+
+@budget(max_heap_allocs: 0)
+priv fn proof_zero_alloc_token_iteration_and_escaped_compare(ptr: PointerBuf) -> u64 {
+    let it: PointerTokens = ptr.tokens()
+    let count: u64 = 0u64
+    let matched_long_escaped: u64 = 0u64
+    let raw_all: [u8] = ptr.as_bytes()
+    loop {
+        let .Some(span) = it.next_span() else { break }
+        let tok: [u8] = raw_all[span.start..span.end]
+        if span.has_escape && eq_decoded_token("very/long/kubernetes/annotation/key~with~tildes/and/slashes/v1", tok) {
+            matched_long_escaped += 1u64
+        }
+        count += 1u64
+    }
+    assert it.is_exhausted()
+    count * 10u64 + matched_long_escaped
+}
+
+@budget(max_heap_allocs: 0)
+priv fn proof_zero_alloc_resolve_and_array_index(doc: JsonValue, p1: PointerBuf, p2: PointerBuf) -> u64 {
+    let sum: u64 = 0u64
+    let round: u64 = 0u64
+    while round < 4u64 {
+        let .Some(v1) = p1.resolve(doc) else { assert false }
+        let .Some(n1) = v1.as_u64() else { assert false }
+        let .Some(v2) = p2.resolve(doc) else { assert false }
+        let .Some(n2) = v2.as_u64() else { assert false }
+        sum += n1 + n2
+        assert p1.starts_with(p1)
+        assert !p1.is_proper_prefix_of(p2)
+        let idx_ok: bool = try {
+            parse_array_index("12345")? == .Index(12345u64) && parse_array_index("-")? == .Next
+        } catch {
+            PointerError { .. } => false,
+        }
+        assert idx_ok
+        round += 1u64
+    }
+    sum
+}
+
+@budget(max_heap_allocs: 0)
+priv fn proof_zero_alloc_test_deep_equality(
+    doc: JsonValue,
+    path: PointerBuf,
+    expected: JsonValue,
+    other: JsonValue,
+) -> bool {
+    let ok1: bool = try {
+        test_value(doc, path, expected)?
+        true
+    } catch {
+        PatchErrorKind.TestFailed
+            | PatchErrorKind.InvalidPointer
+            | PatchErrorKind.InvalidFromPointer
+            | PatchErrorKind.CannotMoveInsideItself => false,
+    }
+    let eq_cross: bool = JsonValue.json_eq(doc, other)
+    ok1 && eq_cross
+}
+
+test "budget_zero_alloc_pointer_validation" {
+    assert proof_zero_alloc_pointer_validation() == 6u64
+}
+
+test "budget_zero_alloc_token_iteration_and_long_escaped_compare" {
+    // Escaped token > 60 bytes (well beyond 23 B inline str cap) proves true zero-alloc comparison.
+    let ptr: PointerBuf = PointerBuf.parse("/metadata/annotations/very~1long~1kubernetes~1annotation~1key~0with~0tildes~1and~1slashes~1v1/0")?
+    let score: u64 = proof_zero_alloc_token_iteration_and_escaped_compare(ptr)
+    assert score == 41u64
+}
+
+test "budget_zero_alloc_pointer_resolve_with_long_escaped_key" {
+    let doc: JsonValue = parse_json("""
+    {
+        "metadata": {
+            "annotations": {
+                "very/long/kubernetes/annotation/key~with~tildes/and/slashes/v1": [100, 200, 300]
+            }
+        },
+        "spec": {
+            "replicas": 7
+        }
+    }
+    """)?
+    let p1: PointerBuf = PointerBuf.parse("/metadata/annotations/very~1long~1kubernetes~1annotation~1key~0with~0tildes~1and~1slashes~1v1/2")?
+    let p2: PointerBuf = PointerBuf.parse("/spec/replicas")?
+    let total: u64 = proof_zero_alloc_resolve_and_array_index(doc, p1, p2)
+    assert total == (300u64 + 7u64) * 4u64
+}
+
+test "budget_zero_alloc_rfc6902_test_deep_equality" {
+    let doc: JsonValue = parse_json("""
+    {
+        "service": {
+            "ports": [80, 443, 8080],
+            "ratio": 1,
+            "zero": -0,
+            "meta": {"a/b": "ok", "m~n": true, "nil": null}
+        }
+    }
+    """)?
+    let expected: JsonValue = parse_json("""
+    {
+        "ports": [80.0, 443, 8080.0],
+        "ratio": 1.0,
+        "zero": 0,
+        "meta": {"a/b": "ok", "m~n": true, "nil": null}
+    }
+    """)?
+    let other_doc: JsonValue = parse_json("""
+    {
+        "service": {
+            "ports": [80.0, 443.0, 8080],
+            "ratio": 1.0,
+            "zero": 0.0,
+            "meta": {"m~n": true, "nil": null, "a/b": "ok"}
+        }
+    }
+    """)?
+    let path: PointerBuf = PointerBuf.parse("/service")?
+    assert proof_zero_alloc_test_deep_equality(doc, path, expected, other_doc)
+}
+
+// ===========================================================================
+// 2. `std.Tape` Property Tests
+// ===========================================================================
+
+/// Generate an arbitrary nested JSON tree from `std.Tape` with bounded depth.
+priv fn gen_json(mut t: std.Tape, depth: u64) -> JsonValue {
+    let kind: u64 = if depth == 0u64 { t.pick(5u64) } else { t.pick(7u64) }
+    if kind == 0u64 {
+        return .Null
+    }
+    if kind == 1u64 {
+        return .Bool(t.pick(2u64) == 1u64)
+    }
+    if kind == 2u64 {
+        let sub: u64 = t.pick(3u64)
+        if sub == 0u64 {
+            return JsonValue.from_u64(t.pick(1000u64))
+        } else if sub == 1u64 {
+            return JsonValue.from_i64(-(t.pick(500u64).to_i64() + 1i64))
+        } else {
+            let q: f64 = (t.pick(400u64).to_f64() - 200.0f64) * 0.25f64
+            return JsonValue.from_f64(q) ?? .Null
+        }
+    }
+    if kind == 3u64 || kind == 4u64 {
+        let strs: [str; 8] = ["", "a", "foo/bar", "m~n", "~01", "hello", "0", "-"]
+        return JsonValue.str(strs[t.pick(8u64)])
+    }
+    if kind == 5u64 {
+        let len: u64 = t.pick(5u64)
+        let arr: Vec<JsonValue> = Vec.with_capacity<JsonValue>(len)
+        let i: u64 = 0u64
+        while i < len {
+            arr.push(gen_json(mut t, depth - 1u64))
+            i += 1u64
+        }
+        return .Array(move arr)
+    }
+    let keys: [str; 8] = ["", "a", "b", "c", "a/b", "m~n", "~01", "0"]
+    let len: u64 = t.pick(6u64)
+    let obj: JsonObject = JsonObject.new()
+    let i: u64 = 0u64
+    while i < len {
+        let k: str = keys[t.pick(8u64)].clone()
+        let v: JsonValue = gen_json(mut t, depth - 1u64)
+        let _ = obj.insert(move k, move v)
+        i += 1u64
+    }
+    .Object(move obj)
+}
+
+test "prop_diff_apply_roundtrip_and_patch_json_codec" (seed: u64, mut t: std.Tape) {
+    let _ = seed
+    let left: JsonValue = gen_json(mut t, 3u64)
+    let right: JsonValue = gen_json(mut t, 3u64)
+
+    let p: Patch = diff(left, right)
+
+    // Patch JSON round-trip must preserve the patch identically.
+    let p_json: str = p.to_json_string()
+    let p_reparsed: Patch = Patch.parse(p_json)?
+    assert p_reparsed == p
+
+    // Atomic `patch` transforms `left` into `right`.
+    let doc_atomic: JsonValue = left.clone()
+    patch(mut doc_atomic, p)?
+    assert doc_atomic == right
+
+    // `patch_unsafe` transforms `left` into `right`.
+    let doc_unsafe: JsonValue = left.clone()
+    patch_unsafe(mut doc_unsafe, p)?
+    assert doc_unsafe == right
+
+    // Canonical JSON round-trip of `right`.
+    assert parse_json(right.to_json_string())? == right
+}
+
+test "prop_atomic_rollback_on_diff_plus_failing_test" (seed: u64, mut t: std.Tape) {
+    let _ = seed
+    let left: JsonValue = gen_json(mut t, 3u64)
+    let right: JsonValue = gen_json(mut t, 3u64)
+
+    let p: Patch = diff(left, right)
+    // Append a test that is guaranteed to fail against `right`.
+    let wrong: JsonValue = if right.is_str() { .Bool(true) } else { JsonValue.str("__never_matches__") }
+    p.push(PatchOperation.test_op(PointerBuf.root(), move wrong))
+
+    let doc: JsonValue = left.clone()
+    let failed: bool = try {
+        patch(mut doc, p)?
+        false
+    } catch {
+        PatchError { kind, .. } => kind == .TestFailed,
+    }
+    assert failed
+    assert doc == left
+}
+
+test "prop_rfc6901_escape_unescape_and_pointer_tokens_roundtrip" (seed: u64, mut t: std.Tape) {
+    let _ = seed
+    let alpha: str = "ab01/~~/-_ "
+    let ab: [u8] = alpha
+    let alen: u64 = ab.len()
+
+    let num_tokens: u64 = t.pick(6u64)
+    let tokens: Vec<str> = Vec.with_capacity<str>(num_tokens)
+    let i: u64 = 0u64
+    while i < num_tokens {
+        let tlen: u64 = t.pick(16u64)
+        let buf: std.bytes.Bytes = std.bytes.Bytes.with_capacity(tlen)
+        let j: u64 = 0u64
+        while j < tlen {
+            buf.push_byte(ab[t.pick(alen)])
+            j += 1u64
+        }
+        let tok: str = buf.into_str() ?? ""
+        let enc: str = encode_token(tok)
+        assert decode_token(enc) == tok
+        assert eq_decoded_token(tok, enc)
+        tokens.push(move tok)
+        i += 1u64
+    }
+
+    let ptr: PointerBuf = PointerBuf.from_tokens(tokens)
+    assert is_valid_pointer(ptr.as_str())
+    assert ptr.token_count() == num_tokens
+    let reparsed: PointerBuf = PointerBuf.parse_bytes(ptr.as_bytes())?
+    assert reparsed == ptr
+
+    // Verify PointerTokens decodes back to the exact original tokens.
+    let it: PointerTokens = ptr.tokens()
+    let raw_all: [u8] = ptr.as_bytes()
+    let idx: u64 = 0u64
+    loop {
+        let .Some(span) = it.next_span() else { break }
+        assert eq_decoded_token(tokens[idx], raw_all[span.start..span.end])
+        idx += 1u64
+    }
+    assert idx == num_tokens
+}
+
+test "prop_rfc7396_merge_invariants" (seed: u64, mut t: std.Tape) {
+    let _ = seed
+    let doc: JsonValue = gen_json(mut t, 3u64)
+    let mpatch: JsonValue = gen_json(mut t, 3u64)
+    let out: JsonValue = doc.clone()
+    merge(mut out, mpatch)
+
+    if !mpatch.is_object() {
+        assert out == mpatch
+    } else {
+        assert out.is_object()
+        // Applying the exact same merge patch a second time is idempotent.
+        let out2: JsonValue = out.clone()
+        merge(mut out2, mpatch)
+        assert out2 == out
+    }
+}
+
+// ===========================================================================
+// 3. `std.Tape` Zero-Trap Fuzz Suites on Malformed Inputs
+// ===========================================================================
+
+test "fuzz_malformed_json_patch_and_pointer_never_trap" (seed: u64, mut t: std.Tape) {
+    let _ = seed
+    let chars: str = "{}[]\":,./~0129-\\uabftne \t\r\n"
+    let cb: [u8] = chars
+    let clen: u64 = cb.len()
+
+    let round: u64 = 0u64
+    while round < 16u64 {
+        let len: u64 = t.pick(64u64)
+        let buf: std.bytes.Bytes = std.bytes.Bytes.with_capacity(len)
+        let i: u64 = 0u64
+        while i < len {
+            buf.push_byte(cb[t.pick(clen)])
+            i += 1u64
+        }
+        let raw: [u8] = buf.view_of()
+
+        // 1. JSON parser never traps
+        let j_ok: bool = try {
+            let v: JsonValue = parse_json_bytes(raw)?
+            let _ = v.to_json_string()
+            true
+        } catch {
+            JsonError { .. } => false,
+        }
+        let _ = j_ok
+
+        // 2. Patch parser never traps
+        let p_ok: bool = try {
+            let p: Patch = Patch.parse_bytes(raw)?
+            let doc: JsonValue = parse_json("{\"a\":[1,2]}") ?? .Null
+            let _ = try {
+                patch(mut doc, p)?
+                true
+            } catch {
+                PatchError { .. } => false,
+            }
+            true
+        } catch {
+            JsonError { .. } => false,
+        }
+        let _ = p_ok
+
+        // 3. Pointer parser & array index parser never trap
+        let ptr_ok: bool = try {
+            let _ = PointerBuf.parse_bytes(raw)?
+            true
+        } catch {
+            PointerError { .. } => false,
+        }
+        let _ = ptr_ok
+
+        let idx_ok: bool = try {
+            let _ = parse_array_index(raw)?
+            true
+        } catch {
+            PointerError { .. } => false,
+        }
+        let _ = idx_ok
+
+        round += 1u64
+    }
+    assert round == 16u64
+}

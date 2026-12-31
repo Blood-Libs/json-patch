@@ -1,0 +1,561 @@
+/// RFC 6901 JSON Pointer (`PointerBuf`, `PointerTokens`, `ArrayIndex`) with strict validation,
+/// zero-allocation token scanning and escaped-segment comparison (`@budget(max_heap_allocs: 0)`),
+/// token-aware prefix checking, and escape/unescape utilities.
+namespace json_patch
+
+/// Parsed RFC 6901 array index token (`0`, `[1-9][0-9]*`, or `"-"`).
+@derive(Copy, Eq, Show)
+pub enum ArrayIndex {
+    /// Non-negative zero-based index (`"0"` or `[1-9][0-9]*`).
+    Index(u64),
+    /// The `"-"` token referring to the nonexistent element past the end of an array.
+    Next,
+}
+
+/// Byte span of one raw (still-escaped) RFC 6901 reference token inside a pointer buffer.
+@derive(Copy, Eq, Show)
+pub struct TokenSpan {
+    /// Start byte offset (immediately after the leading `'/'`).
+    pub start: u64,
+    /// Exclusive end byte offset (next `'/'` or end of pointer).
+    pub end: u64,
+    /// Whether this token contains at least one `'~'` escape sequence.
+    pub has_escape: bool,
+}
+
+/// Zero-allocation iterator over the raw RFC 6901 reference tokens of a validated pointer.
+@derive(Copy)
+pub struct PointerTokens {
+    priv bytes: [u8],
+    priv pos: u64,
+}
+
+/// Create a [[PointerTokens]] iterator over validated pointer bytes `src`.
+@inline
+pub fn PointerTokens.new(src: [u8]) -> PointerTokens from { src } {
+    PointerTokens { bytes: src, pos: 0u64 }
+}
+
+/// Whether all tokens have been consumed.
+@inline
+pub fn PointerTokens.is_exhausted(it: PointerTokens) -> bool {
+    it.pos >= it.bytes.len()
+}
+
+/// Advance to the next reference token and return its byte span, or `.None` at the end.
+/// Performs zero heap allocations.
+@inline
+pub fn PointerTokens.next_span(mut it: PointerTokens) -> Option<TokenSpan> {
+    let n: u64 = it.bytes.len()
+    if it.pos >= n {
+        return .None
+    }
+    // Every token in a valid RFC 6901 pointer starts with '/'.
+    let start: u64 = it.pos + 1u64
+    let i: u64 = start
+    let has_esc: bool = false
+    while i < n {
+        let b: u8 = it.bytes[i]
+        if b == '/' {
+            break
+        }
+        if b == '~' {
+            has_esc = true
+        }
+        i += 1u64
+    }
+    it.pos = i
+    .Some(TokenSpan { start, end: i, has_escape: has_esc })
+}
+
+/// Advance to the next raw (escaped) token byte slice, or `.None` at the end.
+/// Performs zero heap allocations.
+@inline
+pub fn PointerTokens.next_raw(mut it: PointerTokens) -> Option<[u8]> from { it } {
+    match it.next_span() {
+        .Some(span) => .Some(it.bytes[span.start..span.end]),
+        .None => .None,
+    }
+}
+
+/// Validate RFC 6901 JSON Pointer syntax on raw UTF-8 bytes without allocating.
+/// Accepts `""` or `'/'`-prefixed strings where every `'~'` is followed by `'0'` or `'1'`.
+pub fn validate_pointer_bytes(bytes: [u8]) fails { PointerError } {
+    let n: u64 = bytes.len()
+    if n == 0u64 {
+        return
+    }
+    if bytes[0u64] != '/' {
+        fail PointerError.new(.MissingLeadingSlash, 0u64)
+    }
+    let i: u64 = 1u64
+    while i < n {
+        let b: u8 = bytes[i]
+        if b == '~' {
+            if i + 1u64 >= n {
+                fail PointerError.new(.InvalidEscape, i)
+            }
+            let next: u8 = bytes[i + 1u64]
+            if next != '0' && next != '1' {
+                fail PointerError.new(.InvalidEscape, i)
+            }
+            i += 2u64
+        } else {
+            i += 1u64
+        }
+    }
+}
+
+/// Return `true` iff `s` is a syntactically valid RFC 6901 JSON Pointer (zero heap allocations).
+@inline
+pub fn is_valid_pointer(s: str) -> bool {
+    let bs: [u8] = s
+    try {
+        validate_pointer_bytes(bs)?
+        true
+    } catch {
+        PointerError { .. } => false,
+    }
+}
+
+/// Parse an RFC 6901 array index token (`"-"`, `"0"`, or `[1-9][0-9]*`) without allocating.
+/// Rejects leading zeros (`"00"`, `"01"`), signs (`"+0"`, `"-1"`), whitespace, and overflow.
+pub fn parse_array_index(token: [u8]) -> ArrayIndex fails { PointerError } {
+    let n: u64 = token.len()
+    if n == 0u64 {
+        fail PointerError.new(.InvalidIndex, 0u64)
+    }
+    let first: u8 = token[0u64]
+    if n == 1u64 {
+        if first == '-' {
+            return .Next
+        }
+        if first >= '0' && first <= '9' {
+            return .Index((first - '0').to_u64())
+        }
+        fail PointerError.new(.InvalidIndex, 0u64)
+    }
+    // Multi-digit index: RFC 6901 forbids leading '0'.
+    if first < '1' || first > '9' {
+        fail PointerError.new(.InvalidIndex, 0u64)
+    }
+    let acc: u64 = (first - '0').to_u64()
+    let i: u64 = 1u64
+    while i < n {
+        let b: u8 = token[i]
+        if b < '0' || b > '9' {
+            fail PointerError.new(.InvalidIndex, i)
+        }
+        let d: u64 = (b - '0').to_u64()
+        let mul: u64 = try {
+            acc.checked_mul(10u64)?
+        } catch {
+            std.Overflow { .. } => fail PointerError.new(.InvalidIndex, i),
+        }
+        acc = try {
+            mul.checked_add(d)?
+        } catch {
+            std.Overflow { .. } => fail PointerError.new(.InvalidIndex, i),
+        }
+        i += 1u64
+    }
+    .Index(acc)
+}
+
+/// Compare an unescaped UTF-8 object key byte slice `key` against a validated RFC 6901
+/// raw (escaped) token `raw_token` in lexicographical byte order without allocating.
+/// Decodes `~0` -> `~` and `~1` -> `/` on the fly.
+pub fn cmp_decoded_token(key: [u8], raw_token: [u8]) -> Ordering {
+    let kn: u64 = key.len()
+    let tn: u64 = raw_token.len()
+    let ki: u64 = 0u64
+    let ti: u64 = 0u64
+    while ki < kn && ti < tn {
+        let kb: u8 = key[ki]
+        let tb0: u8 = raw_token[ti]
+        let tb: u8 = if tb0 == '~' && ti + 1u64 < tn {
+            let esc: u8 = raw_token[ti + 1u64]
+            ti += 2u64
+            if esc == '0' { '~' } else { '/' }
+        } else {
+            ti += 1u64
+            tb0
+        }
+        ki += 1u64
+        if kb < tb {
+            return .Less
+        }
+        if kb > tb {
+            return .Greater
+        }
+    }
+    if ki < kn {
+        .Greater
+    } else if ti < tn {
+        .Less
+    } else {
+        .Equal
+    }
+}
+
+/// Return `true` iff unescaped `key` equals the RFC 6901 decoded form of `raw_token`,
+/// without allocating.
+@inline
+pub fn eq_decoded_token(key: [u8], raw_token: [u8]) -> bool {
+    cmp_decoded_token(key, raw_token) is .Equal
+}
+
+/// Lexicographically compare two raw byte slices without allocating.
+@inline
+pub fn cmp_bytes(a: [u8], b: [u8]) -> Ordering {
+    let an: u64 = a.len()
+    let bn: u64 = b.len()
+    let min_len: u64 = if an < bn { an } else { bn }
+    let i: u64 = 0u64
+    while i < min_len {
+        let ab: u8 = a[i]
+        let bb: u8 = b[i]
+        if ab < bb {
+            return .Less
+        }
+        if ab > bb {
+            return .Greater
+        }
+        i += 1u64
+    }
+    if an < bn {
+        .Less
+    } else if an > bn {
+        .Greater
+    } else {
+        .Equal
+    }
+}
+
+/// Append the RFC 6901 decoded form of a validated `raw_token` into `out`.
+pub fn decode_token_into(raw_token: [u8], mut out: std.bytes.Bytes) {
+    let n: u64 = raw_token.len()
+    let start: u64 = 0u64
+    let i: u64 = 0u64
+    while i < n {
+        if raw_token[i] == '~' && i + 1u64 < n {
+            if i > start {
+                out.push_bytes(raw_token[start..i])
+            }
+            let esc: u8 = raw_token[i + 1u64]
+            out.push_byte(if esc == '0' { '~' } else { '/' })
+            i += 2u64
+            start = i
+        } else {
+            i += 1u64
+        }
+    }
+    if start < n {
+        out.push_bytes(raw_token[start..n])
+    }
+}
+
+/// Decode a validated RFC 6901 token string (`~1` -> `/`, `~0` -> `~`).
+pub fn decode_token(raw_token: [u8]) -> str {
+    let n: u64 = raw_token.len()
+    let has_esc: bool = false
+    let i: u64 = 0u64
+    while i < n {
+        if raw_token[i] == '~' {
+            has_esc = true
+            break
+        }
+        i += 1u64
+    }
+    if !has_esc {
+        return std.text.from_utf8_slice(raw_token) ?? ""
+    }
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(n)
+    decode_token_into(raw_token, mut out)
+    out.into_str() ?? ""
+}
+
+/// Append RFC 6901 escaped form of `key` (`~` -> `~0`, `/` -> `~1`) into `out`.
+pub fn encode_token_into(key: [u8], mut out: std.bytes.Bytes) {
+    let n: u64 = key.len()
+    let start: u64 = 0u64
+    let i: u64 = 0u64
+    while i < n {
+        let b: u8 = key[i]
+        if b == '~' || b == '/' {
+            if i > start {
+                out.push_bytes(key[start..i])
+            }
+            if b == '~' {
+                out.push_str("~0")
+            } else {
+                out.push_str("~1")
+            }
+            i += 1u64
+            start = i
+        } else {
+            i += 1u64
+        }
+    }
+    if start < n {
+        out.push_bytes(key[start..n])
+    }
+}
+
+/// Escape an arbitrary UTF-8 token string according to RFC 6901 (`~` -> `~0`, `/` -> `~1`).
+pub fn encode_token(key: str) -> str {
+    let bs: [u8] = key
+    let n: u64 = bs.len()
+    let needs_esc: bool = false
+    let i: u64 = 0u64
+    while i < n {
+        let b: u8 = bs[i]
+        if b == '~' || b == '/' {
+            needs_esc = true
+            break
+        }
+        i += 1u64
+    }
+    if !needs_esc {
+        return key.clone()
+    }
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(n + 4u64)
+    encode_token_into(bs, mut out)
+    out.into_str() ?? ""
+}
+
+/// Owned, validated RFC 6901 JSON Pointer (parity with `jsonptr::PointerBuf`).
+/// Always holds either `""` (root document) or a `'/'`-prefixed string with valid `~0`/`~1` escapes.
+@derive(Eq, Ord, Hash)
+pub struct PointerBuf {
+    priv raw: str,
+}
+
+impl std.Default for PointerBuf {
+    fn default() -> Self {
+        PointerBuf { raw: "" }
+    }
+}
+
+impl std.Show for PointerBuf {
+    fn show(p: Self, mut s: str) {
+        s.push(p.raw)
+    }
+}
+
+/// Construct an empty root pointer `""` (zero heap allocations).
+@inline
+pub fn PointerBuf.new() -> PointerBuf {
+    PointerBuf { raw: "" }
+}
+
+/// Alias for [[PointerBuf.new]] — the root JSON Pointer `""`.
+@inline
+pub fn PointerBuf.root() -> PointerBuf {
+    PointerBuf { raw: "" }
+}
+
+/// Internal constructor for callers in `json_patch` that have already guaranteed RFC 6901 validity.
+@inline
+priv fn pointer_from_validated_owned(move s: str) -> PointerBuf {
+    PointerBuf { raw: move s }
+}
+
+/// Parse and validate an RFC 6901 JSON Pointer from a string.
+pub fn PointerBuf.parse(s: str) -> PointerBuf from {} fails { PointerError } {
+    validate_pointer_bytes(s)?
+    PointerBuf { raw: s.clone() }
+}
+
+/// Parse and validate an RFC 6901 JSON Pointer from an owned string without cloning.
+pub fn PointerBuf.from_owned(move s: str) -> PointerBuf from {} fails { PointerError } {
+    validate_pointer_bytes(s)?
+    PointerBuf { raw: move s }
+}
+
+/// Parse and validate an RFC 6901 JSON Pointer from UTF-8 bytes.
+pub fn PointerBuf.parse_bytes(bytes: [u8]) -> PointerBuf from {} fails { PointerError } {
+    let s: str = try {
+        std.text.from_utf8_slice(bytes)?
+    } catch {
+        std.Malformed { at } => fail PointerError.new(.InvalidEscape, at),
+    }
+    validate_pointer_bytes(s)?
+    PointerBuf { raw: move s }
+}
+
+/// Build a [[PointerBuf]] from a list of unescaped reference tokens.
+pub fn PointerBuf.from_tokens(tokens: Vec<str>) -> PointerBuf {
+    let n: u64 = tokens.len()
+    if n == 0u64 {
+        return PointerBuf.new()
+    }
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(n * 8u64)
+    let i: u64 = 0u64
+    while i < n {
+        out.push_byte('/')
+        encode_token_into(tokens[i], mut out)
+        i += 1u64
+    }
+    PointerBuf { raw: out.into_str() ?? "" }
+}
+
+/// Borrow the validated RFC 6901 pointer string without cloning.
+@inline
+pub fn PointerBuf.as_str(p: PointerBuf) -> view str {
+    p.raw
+}
+
+/// Borrow the validated RFC 6901 pointer bytes without cloning.
+@inline
+pub fn PointerBuf.as_bytes(p: PointerBuf) -> [u8] {
+    p.raw
+}
+
+/// Byte length of the encoded pointer string (`0` for root `""`).
+@inline
+pub fn PointerBuf.len(p: PointerBuf) -> u64 {
+    p.raw.len()
+}
+
+/// True iff this pointer refers to the root document (`""`).
+@inline
+pub fn PointerBuf.is_root(p: PointerBuf) -> bool {
+    p.raw.is_empty()
+}
+
+/// Create a zero-allocation [[PointerTokens]] iterator over the pointer's tokens.
+@inline
+pub fn PointerBuf.tokens(p: PointerBuf) -> PointerTokens from { p } {
+    PointerTokens.new(p.raw)
+}
+
+/// Count the number of reference tokens in the pointer (zero heap allocations).
+pub fn PointerBuf.token_count(p: PointerBuf) -> u64 {
+    let bs: [u8] = p.raw
+    let n: u64 = bs.len()
+    let count: u64 = 0u64
+    let i: u64 = 0u64
+    while i < n {
+        if bs[i] == '/' {
+            count += 1u64
+        }
+        i += 1u64
+    }
+    count
+}
+
+/// Append one unescaped reference token (escaping `~` and `/` per RFC 6901).
+pub fn PointerBuf.push_back(mut p: PointerBuf, token: str) {
+    let bs: [u8] = token
+    let n: u64 = bs.len()
+    p.raw.push("/")
+    let needs_esc: bool = false
+    let i: u64 = 0u64
+    while i < n {
+        let b: u8 = bs[i]
+        if b == '~' || b == '/' {
+            needs_esc = true
+            break
+        }
+        i += 1u64
+    }
+    if !needs_esc {
+        p.raw.push(token)
+        return
+    }
+    let esc: std.bytes.Bytes = std.bytes.Bytes.with_capacity(n + 4u64)
+    encode_token_into(bs, mut esc)
+    p.raw.push(esc.into_str() ?? "")
+}
+
+/// Append one array index token (`"/"` + decimal digits).
+pub fn PointerBuf.push_back_index(mut p: PointerBuf, idx: u64) {
+    p.raw.push("/")
+    std.text.push_u64(mut p.raw, idx)
+}
+
+/// Remove the last token from `p`, returning `true` if a token was removed or `false` if already root.
+pub fn PointerBuf.pop_back(mut p: PointerBuf) -> bool {
+    let bs: [u8] = p.raw
+    let n: u64 = bs.len()
+    if n == 0u64 {
+        return false
+    }
+    let i: u64 = n
+    while i > 0u64 {
+        i -= 1u64
+        if bs[i] == '/' {
+            let trimmed: str = p.raw[0u64..i].clone()
+            p.raw = move trimmed
+            return true
+        }
+    }
+    p.raw = ""
+    true
+}
+
+/// Return `true` iff `p` starts with all tokens of `prefix` (token-boundary aware).
+/// For example, `"/a/b".starts_with("/a")` is `true`, while `"/ab".starts_with("/a")` is `false`.
+/// Root `""` is a prefix of every pointer. Performs zero heap allocations.
+pub fn PointerBuf.starts_with(p: PointerBuf, prefix: PointerBuf) -> bool {
+    let pb: [u8] = p.raw
+    let pre: [u8] = prefix.raw
+    let pn: u64 = pb.len()
+    let pren: u64 = pre.len()
+    if pren == 0u64 {
+        return true
+    }
+    if pn < pren {
+        return false
+    }
+    let i: u64 = 0u64
+    while i < pren {
+        if pb[i] != pre[i] {
+            return false
+        }
+        i += 1u64
+    }
+    pn == pren || pb[pren] == '/'
+}
+
+/// Return `true` iff `prefix` is a strict (proper) ancestor of `target`.
+/// Used by RFC 6902 `move` to forbid moving a location into one of its own children.
+@inline
+pub fn PointerBuf.is_proper_prefix_of(prefix: PointerBuf, target: PointerBuf) -> bool {
+    target.len() > prefix.len() && target.starts_with(prefix)
+}
+
+/// Result of splitting a non-root pointer into parent prefix + last token byte span.
+@derive(Copy, Eq, Show)
+pub struct SplitBack {
+    /// Byte length of parent pointer (`0` when parent is root `""`).
+    pub parent_len: u64,
+    /// Span of the final token (after the last `'/'`).
+    pub token: TokenSpan,
+}
+
+/// Split a validated pointer byte slice into `(parent_len, last_token_span)`, or `.None` for root `""`.
+/// Performs zero heap allocations.
+pub fn split_back_bytes(bytes: [u8]) -> Option<SplitBack> {
+    let n: u64 = bytes.len()
+    if n == 0u64 {
+        return .None
+    }
+    let i: u64 = n
+    let has_esc: bool = false
+    while i > 0u64 {
+        i -= 1u64
+        let b: u8 = bytes[i]
+        if b == '/' {
+            return .Some(SplitBack {
+                parent_len: i,
+                token: TokenSpan { start: i + 1u64, end: n, has_escape: has_esc },
+            })
+        }
+        if b == '~' {
+            has_esc = true
+        }
+    }
+    .None
+}

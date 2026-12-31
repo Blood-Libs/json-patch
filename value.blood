@@ -1,0 +1,940 @@
+/// Self-contained JSON data model (`JsonValue`, `JsonNumber`, `JsonObject`) matching
+/// `serde_json::Value` semantics:
+/// - Exact 3-variant number model (`Uint(u64)`, `Int(i64)`, `Float(f64)`)
+/// - Deterministic ascending key order in `JsonObject` (compact sorted `Vec<JsonEntry>` for
+///   small objects <= 64 keys, automatically promoting to `Box<std.BTreeMap<str, JsonValue>>`
+///   for large objects so lookup/insert/remove stay O(log N) for every size)
+/// - Zero-allocation RFC 6901 pointer resolution (`resolve`) and RFC 6902 deep value equality
+///   (`json_eq`, handling exact cross-representation numeric equality like `1 == 1.0` and `0 == -0.0`).
+namespace json_patch
+
+/// Threshold above which `JsonObject` promotes from a compact sorted flat vector to a
+/// `Box<std.BTreeMap<str, JsonValue>>` to guarantee O(log N) mutations at scale.
+priv const SMALL_OBJECT_MAX: u64 = 64u64
+
+/// Exact powers of two used by RFC 6902 numeric equality (`u64_eq_f64` / `i64_eq_f64`),
+/// matching `json-patch 6.0.0`.
+priv const TWO_POW_64: f64 = 18446744073709551616.0f64
+priv const MIN_I64_F64: f64 = -9223372036854775808.0f64
+priv const TWO_POW_63: f64 = 9223372036854775808.0f64
+
+/// Exact JSON number representation matching `serde_json::Number`:
+/// non-negative integers in `Uint(u64)`, negative integers in `Int(i64)`,
+/// and finite IEEE-754 doubles (including `-0.0` and floats/overflowed ints) in `Float(f64)`.
+@derive(Copy)
+pub enum JsonNumber {
+    Uint(u64),
+    Int(i64),
+    Float(f64),
+}
+
+/// Construct a [[JsonNumber]] from `u64`.
+@inline
+pub fn JsonNumber.from_u64(n: u64) -> JsonNumber {
+    .Uint(n)
+}
+
+/// Construct a [[JsonNumber]] from `i64` (normalizing non-negative values to `.Uint`
+/// to match `serde_json::Number::from(i64)`).
+@inline
+pub fn JsonNumber.from_i64(n: i64) -> JsonNumber {
+    if n >= 0i64 {
+        .Uint(n.to_u64())
+    } else {
+        .Int(n)
+    }
+}
+
+/// Construct a [[JsonNumber]] from a finite `f64`, or `.None` for NaN / infinity.
+@inline
+pub fn JsonNumber.from_f64(x: f64) -> Option<JsonNumber> {
+    if std.f64.is_finite(x) {
+        .Some(.Float(x))
+    } else {
+        .None
+    }
+}
+
+/// Return exact `u64` if this number is a non-negative integer fitting in `u64`.
+@inline
+pub fn JsonNumber.as_u64(n: JsonNumber) -> Option<u64> {
+    match n {
+        .Uint(u) => .Some(u),
+        .Int(i) => if i >= 0i64 { .Some(i.to_u64()) } else { .None },
+        .Float(_) => .None,
+    }
+}
+
+/// Return exact `i64` if this number is an integer fitting in `i64`.
+@inline
+pub fn JsonNumber.as_i64(n: JsonNumber) -> Option<i64> {
+    match n {
+        .Int(i) => .Some(i),
+        .Uint(u) => if u <= std.i64.MAX.to_u64() { .Some(u.to_i64()) } else { .None },
+        .Float(_) => .None,
+    }
+}
+
+/// Convert this number to `f64`.
+@inline
+pub fn JsonNumber.as_f64(n: JsonNumber) -> f64 {
+    match n {
+        .Uint(u) => u.to_f64(),
+        .Int(i) => i.to_f64(),
+        .Float(f) => f,
+    }
+}
+
+@inline
+pub fn JsonNumber.is_u64(n: JsonNumber) -> bool {
+    n.as_u64() is .Some(_)
+}
+
+@inline
+pub fn JsonNumber.is_i64(n: JsonNumber) -> bool {
+    n.as_i64() is .Some(_)
+}
+
+@inline
+pub fn JsonNumber.is_f64(n: JsonNumber) -> bool {
+    n is .Float(_)
+}
+
+/// Exact equality between `u64` and `f64` matching `json-patch 6.0.0`'s `u64_eq_f64`.
+@inline
+priv fn u64_eq_f64(u: u64, f: f64) -> bool {
+    std.f64.is_finite(f) && std.f64.fract(f) == 0.0f64 && f >= 0.0f64 && f < TWO_POW_64 && f.to_u64() == u
+}
+
+/// Exact equality between `i64` and `f64` matching `json-patch 6.0.0`'s `i64_eq_f64`.
+@inline
+priv fn i64_eq_f64(i: i64, f: f64) -> bool {
+    std.f64.is_finite(f) && std.f64.fract(f) == 0.0f64 && f >= MIN_I64_F64 && f < TWO_POW_63 && f.to_i64() == i
+}
+
+/// RFC 6902 mathematical equality for JSON numbers (parity with `json-patch 6.0.0`'s `numbers_equal`).
+/// Treats `1 == 1.0`, `-5 == -5.0`, and `0 == -0.0` as equal while preserving full 64-bit integer precision.
+pub fn JsonNumber.json_eq(a: JsonNumber, b: JsonNumber) -> bool {
+    match a {
+        .Uint(u1) => match b {
+            .Uint(u2) => u1 == u2,
+            .Int(i2) => i2 >= 0i64 && u1 == i2.to_u64(),
+            .Float(f2) => u64_eq_f64(u1, f2),
+        },
+        .Int(i1) => match b {
+            .Int(i2) => i1 == i2,
+            .Uint(u2) => i1 >= 0i64 && i1.to_u64() == u2,
+            .Float(f2) => i64_eq_f64(i1, f2),
+        },
+        .Float(f1) => match b {
+            .Uint(u2) => u64_eq_f64(u2, f1),
+            .Int(i2) => i64_eq_f64(i2, f1),
+            .Float(f2) => f1 == f2,
+        },
+    }
+}
+
+/// Representation equality matching `serde_json::Number::PartialEq`.
+impl std.Eq for JsonNumber {
+    fn eq(a: Self, b: Self) -> bool {
+        match a {
+            .Uint(u1) => match b {
+                .Uint(u2) => u1 == u2,
+                .Int(i2) => i2 >= 0i64 && u1 == i2.to_u64(),
+                .Float(_) => false,
+            },
+            .Int(i1) => match b {
+                .Int(i2) => i1 == i2,
+                .Uint(u2) => i1 >= 0i64 && i1.to_u64() == u2,
+                .Float(_) => false,
+            },
+            .Float(f1) => match b {
+                .Float(f2) => f1 == f2,
+                _ => false,
+            },
+        }
+    }
+}
+
+impl std.Show for JsonNumber {
+    fn show(n: Self, mut s: str) {
+        match n {
+            .Uint(u) => std.text.push_u64(mut s, u),
+            .Int(i) => std.text.push_i64(mut s, i),
+            .Float(f) => {
+                let tmp: std.bytes.Bytes = std.bytes.Bytes.with_capacity(32u64)
+                push_json_f64(mut tmp, f)
+                s.push(tmp.into_str() ?? "null")
+            },
+        }
+    }
+}
+
+/// Key-value pair stored inside compact sorted [[JsonObject]] vectors.
+pub struct JsonEntry {
+    pub key: str,
+    pub value: JsonValue,
+}
+
+priv enum ObjectRepr {
+    Small(Vec<JsonEntry>),
+    Large(Vec<std.BTreeMap<str, JsonValue>>),
+}
+
+/// Deterministic ascending-order JSON object map (parity with `serde_json::Map` backed by `BTreeMap`).
+pub struct JsonObject {
+    priv repr: ObjectRepr,
+}
+
+/// Binary search sorted `entries` by raw key bytes; returns `(found, index)`.
+@inline
+priv fn small_search_str(entries: Vec<JsonEntry>, key: [u8]) -> (bool, u64) {
+    let lo: u64 = 0u64
+    let hi: u64 = entries.len()
+    while lo < hi {
+        let mid: u64 = lo + ((hi - lo) >> 1u64)
+        let ord: Ordering = cmp_bytes(entries[mid].key, key)
+        if ord is .Less {
+            lo = mid + 1u64
+        } else if ord is .Greater {
+            hi = mid
+        } else {
+            return (true, mid)
+        }
+    }
+    (false, lo)
+}
+
+/// Binary search sorted `entries` by a validated RFC 6901 escaped token without allocating.
+@inline
+priv fn small_search_raw_token(entries: Vec<JsonEntry>, raw_token: [u8], has_escape: bool) -> (bool, u64) {
+    if !has_escape {
+        return small_search_str(entries, raw_token)
+    }
+    let lo: u64 = 0u64
+    let hi: u64 = entries.len()
+    while lo < hi {
+        let mid: u64 = lo + ((hi - lo) >> 1u64)
+        let ord: Ordering = cmp_decoded_token(entries[mid].key, raw_token)
+        if ord is .Less {
+            lo = mid + 1u64
+        } else if ord is .Greater {
+            hi = mid
+        } else {
+            return (true, mid)
+        }
+    }
+    (false, lo)
+}
+
+/// Create an empty [[JsonObject]] (zero heap allocations).
+@inline
+pub fn JsonObject.new() -> JsonObject {
+    JsonObject { repr: .Small([]) }
+}
+
+/// Create an empty [[JsonObject]] with initial capacity hint.
+@inline
+pub fn JsonObject.with_capacity(cap: u64) -> JsonObject {
+    if cap > SMALL_OBJECT_MAX {
+        let holder: Vec<std.BTreeMap<str, JsonValue>> = Vec.with_capacity<std.BTreeMap<str, JsonValue>>(1u64)
+        holder.push(std.BTreeMap.new<str, JsonValue>())
+        JsonObject { repr: .Large(move holder) }
+    } else {
+        JsonObject { repr: .Small(Vec.with_capacity<JsonEntry>(cap)) }
+    }
+}
+
+/// Number of key-value pairs in the object.
+@inline
+pub fn JsonObject.len(obj: JsonObject) -> u64 {
+    match obj.repr {
+        .Small(entries) => entries.len(),
+        .Large(b) => b[0u64].len(),
+    }
+}
+
+/// Whether the object has zero members.
+@inline
+pub fn JsonObject.is_empty(obj: JsonObject) -> bool {
+    obj.len() == 0u64
+}
+
+/// Return `true` iff `obj` contains `key` (zero heap allocations).
+@inline
+pub fn JsonObject.contains_key(obj: JsonObject, key: str) -> bool {
+    match obj.repr {
+        .Small(entries) => small_search_str(entries, key).0,
+        .Large(b) => b[0u64].contains(key),
+    }
+}
+
+/// Borrow the value for `key` without cloning, or `.None` when absent (zero heap allocations).
+@inline
+pub fn JsonObject.get_view(obj: JsonObject, key: str) -> Option<view JsonValue> {
+    match obj.repr {
+        .Small(entries) => {
+            let (found, idx): (bool, u64) = small_search_str(entries, key)
+            if found { .Some(entries[idx].value) } else { .None }
+        },
+        .Large(b) => b[0u64].get_view(key),
+    }
+}
+
+/// Return a cloned value for `key`, or `.None` when absent.
+@inline
+pub fn JsonObject.get_cloned(obj: JsonObject, key: str) -> Option<JsonValue> {
+    match obj.get_view(key) {
+        .Some(v) => .Some(v.to_owned()),
+        .None => .None,
+    }
+}
+
+/// Insert or replace `(key, value)` in ascending key order, returning the previous value if present.
+pub fn JsonObject.insert(mut obj: JsonObject, move key: str, move value: JsonValue) -> Option<JsonValue> {
+    let taken: ObjectRepr = std.mem.replace<ObjectRepr>(mut obj.repr, .Small([]))
+    match move taken {
+        .Small(entries) => {
+            let (found, idx): (bool, u64) = small_search_str(entries, key)
+            if found {
+                let old: JsonValue = std.mem.replace<JsonValue>(mut entries[idx].value, move value)
+                obj.repr = .Small(move entries)
+                return .Some(move old)
+            }
+            if entries.len() < SMALL_OBJECT_MAX {
+                entries.insert(idx, JsonEntry { key: move key, value: move value }) ?? ()
+                obj.repr = .Small(move entries)
+                return .None
+            }
+            // Promote to BTreeMap when exceeding SMALL_OBJECT_MAX.
+            let tree: std.BTreeMap<str, JsonValue> = std.BTreeMap.new<str, JsonValue>()
+            for entry in move entries {
+                let JsonEntry { key: ek, value: ev } = move entry
+                tree.insert(move ek, move ev)
+            }
+            let prev: Option<JsonValue> = tree.replace(move key, move value)
+            let holder: Vec<std.BTreeMap<str, JsonValue>> = Vec.with_capacity<std.BTreeMap<str, JsonValue>>(1u64)
+            holder.push(move tree)
+            obj.repr = .Large(move holder)
+            prev
+        },
+        .Large(b) => {
+            let prev: Option<JsonValue> = b[0u64].replace(move key, move value)
+            obj.repr = .Large(move b)
+            prev
+        },
+    }
+}
+
+/// Remove `key` from `obj` and return its value without cloning, or `.None` if absent.
+pub fn JsonObject.remove(mut obj: JsonObject, key: str) -> Option<JsonValue> {
+    let taken: ObjectRepr = std.mem.replace<ObjectRepr>(mut obj.repr, .Small([]))
+    match move taken {
+        .Small(entries) => {
+            let (found, idx): (bool, u64) = small_search_str(entries, key)
+            if !found {
+                obj.repr = .Small(move entries)
+                return .None
+            }
+            let removed: Option<JsonEntry> = entries.try_remove(idx)
+            obj.repr = .Small(move entries)
+            match move removed {
+                .Some(e) => .Some(move e.value),
+                .None => .None,
+            }
+        },
+        .Large(b) => {
+            let prev: Option<JsonValue> = b[0u64].remove(key)
+            obj.repr = .Large(move b)
+            prev
+        },
+    }
+}
+
+/// Remove entry matching a validated RFC 6901 raw token slice without cloning the value.
+priv fn object_remove_raw_token(
+    mut obj: JsonObject,
+    raw_str: str,
+    raw_bytes: [u8],
+    has_escape: bool,
+) -> Option<JsonValue> {
+    let taken: ObjectRepr = std.mem.replace<ObjectRepr>(mut obj.repr, .Small([]))
+    match move taken {
+        .Small(entries) => {
+            let (found, idx): (bool, u64) = small_search_raw_token(entries, raw_bytes, has_escape)
+            if !found {
+                obj.repr = .Small(move entries)
+                return .None
+            }
+            let removed: Option<JsonEntry> = entries.try_remove(idx)
+            obj.repr = .Small(move entries)
+            match move removed {
+                .Some(e) => .Some(move e.value),
+                .None => .None,
+            }
+        },
+        .Large(b) => {
+            let prev: Option<JsonValue> = if !has_escape {
+                b[0u64].remove(raw_str)
+            } else {
+                let k: str = decode_token(raw_bytes)
+                b[0u64].remove(k)
+            }
+            obj.repr = .Large(move b)
+            prev
+        },
+    }
+}
+
+/// Borrow the sorted entries slice directly when this object uses the compact vector
+/// representation (`<= 64` keys), or `.None` when promoted to `std.BTreeMap`.
+@inline
+pub fn JsonObject.small_entries_view(obj: JsonObject) -> Option<[JsonEntry]> {
+    match obj.repr {
+        .Small(entries) => .Some(entries.view_of()),
+        .Large(_) => .None,
+    }
+}
+
+/// Borrow the backing `std.BTreeMap` directly when this object has promoted (`> 64` keys),
+/// or `.None` when using the compact vector representation.
+@inline
+pub fn JsonObject.large_btree_view(obj: JsonObject) -> Option<view std.BTreeMap<str, JsonValue>> {
+    match obj.repr {
+        .Small(_) => .None,
+        .Large(b) => .Some(b[0u64]),
+    }
+}
+
+/// Visit every `(key, value)` entry in ascending key order without cloning or allocating.
+@inline
+pub fn JsonObject.for_each(obj: JsonObject, f: |str, JsonValue| -> () fails E) fails E {
+    match obj.repr {
+        .Small(entries) => {
+            let i: u64 = 0u64
+            let n: u64 = entries.len()
+            while i < n {
+                f(entries[i].key, entries[i].value)?
+                i += 1u64
+            }
+        },
+        .Large(b) => {
+            b[0u64].for_each(f)?
+        },
+    }
+}
+
+/// Return owned clones of all keys in ascending order.
+pub fn JsonObject.keys_cloned(obj: JsonObject) -> Vec<str> {
+    let out: Vec<str> = Vec.with_capacity<str>(obj.len())
+    obj.for_each { k, _v => out.push(k.clone()) }
+    out
+}
+
+impl std.Default for JsonObject {
+    fn default() -> Self {
+        JsonObject.new()
+    }
+}
+
+/// Deep JSON value (parity with `serde_json::Value`).
+pub enum JsonValue {
+    Null,
+    Bool(bool),
+    Number(JsonNumber),
+    Str(str),
+    Array(Vec<JsonValue>),
+    Object(JsonObject),
+}
+
+impl std.Default for JsonValue {
+    fn default() -> Self {
+        .Null
+    }
+}
+
+// --- Constructors & Accessors ---
+
+@inline
+pub fn JsonValue.null() -> JsonValue { .Null }
+
+@inline
+pub fn JsonValue.bool(v: bool) -> JsonValue { .Bool(v) }
+
+@inline
+pub fn JsonValue.from_u64(n: u64) -> JsonValue { .Number(.Uint(n)) }
+
+@inline
+pub fn JsonValue.from_i64(n: i64) -> JsonValue { .Number(JsonNumber.from_i64(n)) }
+
+@inline
+pub fn JsonValue.from_f64(x: f64) -> Option<JsonValue> {
+    match JsonNumber.from_f64(x) {
+        .Some(n) => .Some(.Number(n)),
+        .None => .None,
+    }
+}
+
+@inline
+pub fn JsonValue.str(s: str) -> JsonValue { .Str(s.clone()) }
+
+@inline
+pub fn JsonValue.from_owned_str(move s: str) -> JsonValue { .Str(move s) }
+
+@inline
+pub fn JsonValue.array(move items: Vec<JsonValue>) -> JsonValue { .Array(move items) }
+
+@inline
+pub fn JsonValue.empty_array() -> JsonValue { .Array([]) }
+
+@inline
+pub fn JsonValue.object(move obj: JsonObject) -> JsonValue { .Object(move obj) }
+
+@inline
+pub fn JsonValue.empty_object() -> JsonValue { .Object(JsonObject.new()) }
+
+@inline
+pub fn JsonValue.is_null(v: JsonValue) -> bool { v is .Null }
+
+@inline
+pub fn JsonValue.is_bool(v: JsonValue) -> bool { v is .Bool(_) }
+
+@inline
+pub fn JsonValue.is_number(v: JsonValue) -> bool { v is .Number(_) }
+
+@inline
+pub fn JsonValue.is_str(v: JsonValue) -> bool { v is .Str(_) }
+
+@inline
+pub fn JsonValue.is_array(v: JsonValue) -> bool { v is .Array(_) }
+
+@inline
+pub fn JsonValue.is_object(v: JsonValue) -> bool { v is .Object(_) }
+
+@inline
+pub fn JsonValue.as_bool(v: JsonValue) -> Option<bool> {
+    match v {
+        .Bool(b) => .Some(b),
+        _ => .None,
+    }
+}
+
+@inline
+pub fn JsonValue.as_number(v: JsonValue) -> Option<JsonNumber> {
+    match v {
+        .Number(n) => .Some(n),
+        _ => .None,
+    }
+}
+
+@inline
+pub fn JsonValue.as_u64(v: JsonValue) -> Option<u64> {
+    match v {
+        .Number(n) => n.as_u64(),
+        _ => .None,
+    }
+}
+
+@inline
+pub fn JsonValue.as_i64(v: JsonValue) -> Option<i64> {
+    match v {
+        .Number(n) => n.as_i64(),
+        _ => .None,
+    }
+}
+
+@inline
+pub fn JsonValue.as_f64(v: JsonValue) -> Option<f64> {
+    match v {
+        .Number(n) => .Some(n.as_f64()),
+        _ => .None,
+    }
+}
+
+@inline
+pub fn JsonValue.as_str_view(v: JsonValue) -> Option<view str> {
+    match v {
+        .Str(s) => .Some(s),
+        _ => .None,
+    }
+}
+
+@inline
+pub fn JsonValue.as_array_view(v: JsonValue) -> Option<view Vec<JsonValue>> {
+    match v {
+        .Array(xs) => .Some(xs),
+        _ => .None,
+    }
+}
+
+@inline
+pub fn JsonValue.as_object_view(v: JsonValue) -> Option<view JsonObject> {
+    match v {
+        .Object(obj) => .Some(obj),
+        _ => .None,
+    }
+}
+
+/// Borrow member `key` if `v` is an object, else `.None` (zero heap allocations).
+@inline
+pub fn JsonValue.get_view(v: JsonValue, key: str) -> Option<view JsonValue> {
+    match v {
+        .Object(JsonObject { repr: .Small(entries) }) => {
+            let (found, idx): (bool, u64) = small_search_str(entries, key)
+            if found { .Some(entries[idx].value) } else { .None }
+        },
+        .Object(JsonObject { repr: .Large(b) }) => b[0u64].get_view(key),
+        _ => .None,
+    }
+}
+
+/// Borrow element `idx` if `v` is an array and `idx < len`, else `.None` (zero heap allocations).
+@inline
+pub fn JsonValue.at_view(v: JsonValue, idx: u64) -> Option<view JsonValue> {
+    match v {
+        .Array(xs) => xs.get_view(idx),
+        _ => .None,
+    }
+}
+
+// --- Zero-Allocation Structural & RFC 6902 Deep Equality ---
+
+/// Internal helper comparing two objects with either strict (`strict_num == true`, `serde_json::Value::eq`)
+/// or RFC 6902 mathematical (`strict_num == false`, `json-patch 6.0.0` `values_equal`) number equality.
+/// Performs zero heap allocations.
+priv fn objects_eq_mode(a: JsonObject, b: JsonObject, strict_num: bool) -> bool {
+    if a.len() != b.len() {
+        return false
+    }
+    match a.repr {
+        .Small(ea) => match b.repr {
+            .Small(eb) => {
+                let n: u64 = ea.len()
+                let i: u64 = 0u64
+                while i < n {
+                    if ea[i].key != eb[i].key {
+                        return false
+                    }
+                    if !values_eq_mode(ea[i].value, eb[i].value, strict_num) {
+                        return false
+                    }
+                    i += 1u64
+                }
+                true
+            },
+            .Large(bt) => {
+                let n: u64 = ea.len()
+                let i: u64 = 0u64
+                while i < n {
+                    match bt[0u64].get_view(ea[i].key) {
+                        .Some(vb) => {
+                            if !values_eq_mode(ea[i].value, vb, strict_num) {
+                                return false
+                            }
+                        },
+                        .None => return false,
+                    }
+                    i += 1u64
+                }
+                true
+            },
+        },
+        .Large(at) => {
+            let all_eq: bool = true
+            at[0u64].for_each { k, va =>
+                if all_eq {
+                    match b.get_view(k) {
+                        .Some(vb) => {
+                            if !values_eq_mode(va, vb, strict_num) {
+                                all_eq = false
+                            }
+                        },
+                        .None => {
+                            all_eq = false
+                        },
+                    }
+                }
+            }
+            all_eq
+        },
+    }
+}
+
+priv fn values_eq_mode(a: JsonValue, b: JsonValue, strict_num: bool) -> bool {
+    match a {
+        .Null => b is .Null,
+        .Bool(x) => match b {
+            .Bool(y) => x == y,
+            _ => false,
+        },
+        .Number(x) => match b {
+            .Number(y) => if strict_num { x == y } else { JsonNumber.json_eq(x, y) },
+            _ => false,
+        },
+        .Str(x) => match b {
+            .Str(y) => x == y,
+            _ => false,
+        },
+        .Array(xs) => match b {
+            .Array(ys) => {
+                let n: u64 = xs.len()
+                if n != ys.len() {
+                    return false
+                }
+                let i: u64 = 0u64
+                while i < n {
+                    if !values_eq_mode(xs[i], ys[i], strict_num) {
+                        return false
+                    }
+                    i += 1u64
+                }
+                true
+            },
+            _ => false,
+        },
+        .Object(mx) => match b {
+            .Object(my) => objects_eq_mode(mx, my, strict_num),
+            _ => false,
+        },
+    }
+}
+
+/// RFC 6902 deep JSON equality (parity with `json-patch 6.0.0`'s `values_equal`).
+/// Performs zero heap allocations.
+@inline
+pub fn JsonValue.json_eq(a: JsonValue, b: JsonValue) -> bool {
+    values_eq_mode(a, b, false)
+}
+
+impl std.Eq for JsonObject {
+    fn eq(a: Self, b: Self) -> bool {
+        objects_eq_mode(a, b, true)
+    }
+}
+
+impl std.Eq for JsonValue {
+    fn eq(a: Self, b: Self) -> bool {
+        values_eq_mode(a, b, true)
+    }
+}
+
+impl std.Show for JsonValue {
+    fn show(v: Self, mut s: str) {
+        s.push(v.to_json_string())
+    }
+}
+
+// --- Zero-Allocation RFC 6901 Pointer Resolution ---
+
+/// Recursive zero-allocation lookup from validated pointer string `ptr` starting at byte `pos`.
+priv fn resolve_from(doc: JsonValue, ptr: str, pos: u64) -> Option<view JsonValue> from { doc } {
+    let bs: [u8] = ptr
+    let n: u64 = bs.len()
+    if pos >= n {
+        return .Some(doc)
+    }
+    // `bs[pos]` is '/' because `ptr` is validated.
+    let start: u64 = pos + 1u64
+    let i: u64 = start
+    let has_esc: bool = false
+    while i < n {
+        let b: u8 = bs[i]
+        if b == '/' {
+            break
+        }
+        if b == '~' {
+            has_esc = true
+        }
+        i += 1u64
+    }
+    let raw_bytes: [u8] = bs[start..i]
+    match doc {
+        .Object(JsonObject { repr: .Small(entries) }) => {
+            let (found, idx): (bool, u64) = small_search_raw_token(entries, raw_bytes, has_esc)
+            if found { resolve_from(entries[idx].value, ptr, i) } else { .None }
+        },
+        .Object(JsonObject { repr: .Large(b) }) => {
+            let child_opt: Option<view JsonValue> = if !has_esc {
+                let raw_str: view str = ptr[start..i]
+                b[0u64].get_view(raw_str)
+            } else {
+                let decoded: str = decode_token(raw_bytes)
+                b[0u64].get_view(decoded)
+            }
+            match child_opt {
+                .Some(child) => resolve_from(child, ptr, i),
+                .None => .None,
+            }
+        },
+        .Array(xs) => {
+            if has_esc {
+                return .None
+            }
+            let idx_res: Option<ArrayIndex> = try {
+                .Some(parse_array_index(raw_bytes)?)
+            } catch {
+                PointerError { .. } => .None,
+            }
+            match idx_res {
+                .Some(.Index(idx)) => match xs.get_view(idx) {
+                    .Some(child) => resolve_from(child, ptr, i),
+                    .None => .None,
+                },
+                _ => .None,
+            }
+        },
+        _ => .None,
+    }
+}
+
+/// Resolve a validated [[PointerBuf]] against `doc`, borrowing the target value without allocating.
+@inline
+pub fn PointerBuf.resolve(p: PointerBuf, doc: JsonValue) -> Option<view JsonValue> from { doc } {
+    resolve_from(doc, p.as_str(), 0u64)
+}
+
+/// Validate `pointer` as an RFC 6901 JSON Pointer and resolve it against `doc` without allocating.
+@inline
+pub fn resolve_pointer(doc: JsonValue, pointer: str) -> Option<view JsonValue> from { doc } fails { PointerError } {
+    validate_pointer_bytes(pointer)?
+    resolve_from(doc, pointer, 0u64)
+}
+
+/// Convenience method: resolve an RFC 6901 pointer string directly on [[JsonValue]] without allocating.
+/// Returns `.None` if the pointer is syntactically invalid or does not match a location in `doc`
+/// (matching `serde_json::Value::pointer`).
+@inline
+pub fn JsonValue.pointer(doc: JsonValue, pointer: str) -> Option<view JsonValue> from { doc } {
+    if !is_valid_pointer(pointer) {
+        return .None
+    }
+    resolve_from(doc, pointer, 0u64)
+}
+
+/// Recursive in-place mutable visitor for validated pointer `ptr` starting at `pos`.
+priv fn resolve_mut_from(
+    mut doc: JsonValue,
+    ptr: str,
+    pos: u64,
+    f: |mut JsonValue| -> () fails E,
+) -> bool fails E {
+    let bs: [u8] = ptr
+    let n: u64 = bs.len()
+    if pos >= n {
+        f(mut doc)?
+        return true
+    }
+    let start: u64 = pos + 1u64
+    let i: u64 = start
+    let has_esc: bool = false
+    while i < n {
+        let b: u8 = bs[i]
+        if b == '/' {
+            break
+        }
+        if b == '~' {
+            has_esc = true
+        }
+        i += 1u64
+    }
+    let raw_bytes: [u8] = bs[start..i]
+    let taken: JsonValue = std.mem.replace<JsonValue>(mut doc, .Null)
+    match move taken {
+        .Array(arr) => {
+            if has_esc {
+                doc = .Array(move arr)
+                return false
+            }
+            let idx_opt: Option<ArrayIndex> = try {
+                .Some(parse_array_index(raw_bytes)?)
+            } catch {
+                PointerError { .. } => .None,
+            }
+            match idx_opt {
+                .Some(.Index(idx)) if idx < arr.len() => {
+                    errdefer { doc = .Array(move arr) }
+                    let hit: bool = resolve_mut_from(mut arr[idx], ptr, i, f)?
+                    doc = .Array(move arr)
+                    hit
+                },
+                _ => {
+                    doc = .Array(move arr)
+                    false
+                },
+            }
+        },
+        .Object(obj) => {
+            let repr: ObjectRepr = std.mem.replace<ObjectRepr>(mut obj.repr, .Small([]))
+            match move repr {
+                .Small(entries) => {
+                    let (found, idx): (bool, u64) = small_search_raw_token(entries, raw_bytes, has_esc)
+                    if !found {
+                        obj.repr = .Small(move entries)
+                        doc = .Object(move obj)
+                        return false
+                    }
+                    errdefer {
+                        obj.repr = .Small(move entries)
+                        doc = .Object(move obj)
+                    }
+                    let hit: bool = resolve_mut_from(mut entries[idx].value, ptr, i, f)?
+                    obj.repr = .Small(move entries)
+                    doc = .Object(move obj)
+                    hit
+                },
+                .Large(b) => {
+                    let key_owned: str = if !has_esc {
+                        ptr[start..i].clone()
+                    } else {
+                        decode_token(raw_bytes)
+                    }
+                    if !b[0u64].contains(key_owned) {
+                        obj.repr = .Large(move b)
+                        doc = .Object(move obj)
+                        return false
+                    }
+                    let child: JsonValue = b[0u64].replace(key_owned.clone(), .Null) ?? .Null
+                    errdefer {
+                        b[0u64].insert(move key_owned, move child)
+                        obj.repr = .Large(move b)
+                        doc = .Object(move obj)
+                    }
+                    let hit: bool = resolve_mut_from(mut child, ptr, i, f)?
+                    b[0u64].insert(move key_owned, move child)
+                    obj.repr = .Large(move b)
+                    doc = .Object(move obj)
+                    hit
+                },
+            }
+        },
+        other => {
+            doc = move other
+            false
+        },
+    }
+}
+
+/// Resolve a validated [[PointerBuf]] mutably against `doc` and invoke `f` on the target in place
+/// without cloning any ancestor or subtree. Returns `true` if found, `false` if absent.
+@inline
+pub fn PointerBuf.resolve_mut(
+    p: PointerBuf,
+    mut doc: JsonValue,
+    f: |mut JsonValue| -> () fails E,
+) -> bool fails E {
+    resolve_mut_from(mut doc, p.as_str(), 0u64, f)?
+}
+
+/// Validate `pointer` and mutate the referenced target in `doc` via `f` in place.
+/// Returns `false` if `pointer` is invalid or does not exist in `doc`.
+@inline
+pub fn JsonValue.pointer_mut(
+    mut doc: JsonValue,
+    pointer: str,
+    f: |mut JsonValue| -> () fails E,
+) -> bool fails E {
+    if !is_valid_pointer(pointer) {
+        return false
+    }
+    resolve_mut_from(mut doc, pointer, 0u64, f)?
+}
