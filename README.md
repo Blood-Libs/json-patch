@@ -1,8 +1,18 @@
 # `json_patch` — Pure Blood RFC 6902 JSON Patch, RFC 6901 Pointer, RFC 7396 Merge Patch & Diff
 
-<!-- blood-libs:install:start -->
-> **Install (Blood `v0.0.26`):** `blood pkg add github:Blood-Libs/json-patch@v0.1.0 --name json_patch` · Pure Blood (`caps: []`, `0 unsafe`, native + freestanding `wasm32-unknown-unknown`).
-<!-- blood-libs:install:end -->
+<!-- blood-libs:header:start -->
+<p align="left"><a href="https://github.com/Blood-Libs/json-patch/actions/workflows/ci.yml"><img src="https://github.com/Blood-Libs/json-patch/actions/workflows/ci.yml/badge.svg" alt="CI"></a> <img src="https://raw.githubusercontent.com/Blood-Libs/.github/main/assets/badges/blood-v0026.svg" alt="Blood v0.0.26"> <img src="https://raw.githubusercontent.com/Blood-Libs/.github/main/assets/badges/caps-empty.svg" alt="caps: []"> <img src="https://raw.githubusercontent.com/Blood-Libs/.github/main/assets/badges/unsafe-zero.svg" alt="0 unsafe"> <img src="https://raw.githubusercontent.com/Blood-Libs/.github/main/assets/badges/wasm-freestanding.svg" alt="wasm32 0 imports"> <img src="https://raw.githubusercontent.com/Blood-Libs/.github/main/assets/badges/license-mit.svg" alt="MIT"></p>
+
+> **Install (`Blood v0.0.26`):** `blood pkg add github:Blood-Libs/json-patch@v0.1.0 --name json_patch`
+> **Docs & Benchmarks:** [blood-libs.github.io/json-patch/](https://blood-libs.github.io/json-patch/) · **Catalog:** [Blood-Libs Catalog](https://github.com/Blood-Libs/.github/blob/main/CATALOG.md) · **All 340 benchmarks:** [Blood-Libs/benchmarks](https://github.com/Blood-Libs/benchmarks) · **Category:** Text, Unicode & Templates
+
+| Target | Blood `v0.0.26` | Rust `1.101` | Delta |
+|---|---:|---:|---|
+| Native x86_64 | 1.183 ms | 1.855 ms | **Blood 1.57× faster** |
+| WASM32 `Oz` gz | 59.8 KiB | 55.1 KiB | +8% |
+| Native ELF / RSS | 300.1 KiB / 2700 KiB | 450.5 KiB / 3388 KiB | -33% ELF |
+| LLVM Tests | 50/50 passed (1.75s) | N/A | `0 failed` |
+<!-- blood-libs:header:end -->
 
 Clean-room pure **Blood `v0.0.26`** implementation of **RFC 6902 JSON Patch**, **RFC 6901 JSON Pointer**, **RFC 7396 JSON Merge Patch**, and **structural JSON Diff** with full semantic parity against [`idubrov/json-patch`](https://github.com/idubrov/json-patch) (`json-patch 6.0.0`, `MIT/Apache-2.0`).
 
