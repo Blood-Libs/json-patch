@@ -1,0 +1,28 @@
+# json-patch (Blood-Libs)
+
+> Pure-Blood (caps: [], 0 unsafe, freestanding wasm32) zero-dep RFC 6902 JSON Patch (atomic undo-stack rollback & patch_unsafe), RFC 6901 JSON Pointer, RFC 7396 Merge Patch & structural JSON Diff: @budget(max_heap_allocs: 0) & json-patch 6.0.0 parity
+
+- Version: v0.1.0
+- Package name: json_patch
+- Install: `blood pkg add github:Blood-Libs/json-patch@v0.1.0 --name json_patch`
+- License: MIT
+- Purity: caps: [], 0 unsafe, freestanding wasm32-unknown-unknown
+- Category: Data & Serialization
+- Repository: https://github.com/Blood-Libs/json-patch
+- Docs: https://blood-libs.github.io/json-patch/
+- Benchmarks: https://blood-libs.github.io/benchmarks/
+
+## Benchmark Summary (vs Rust 1.101, Ryzen 9 9950X3D)
+- Native x86_64: Blood 1.183 ms vs Rust 1.855 ms (1.57x Rust/Blood)
+- WASM32: Blood 1.745 ms vs Rust 2.345 ms
+- Native ELF: Blood 300.1 KiB vs Rust 450.5 KiB (-33%)
+- Peak RSS: Blood 2700 KiB vs Rust 3388 KiB (-20%)
+
+## Modules (7 source files, 4533 LOC, 20 pub fn)
+- `diff.blood` (120 LOC, 1 pub fn, 0 pub types)
+- `error.blood` (105 LOC, 0 pub fn, 6 pub types)
+- `json_codec.blood` (374 LOC, 3 pub fn, 1 pub types)
+- `merge.blood` (68 LOC, 1 pub fn, 0 pub types)
+- `patch.blood` (1047 LOC, 3 pub fn, 8 pub types)
+- `pointer.blood` (561 LOC, 11 pub fn, 5 pub types)
+- `value.blood` (940 LOC, 1 pub fn, 4 pub types)

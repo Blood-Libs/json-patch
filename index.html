@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>json-patch | Blood-Libs Pure Blood Library</title>
+  <meta name="description" content="json-patch (v0.1.0): Pure-Blood (caps: [], 0 unsafe, freestanding wasm32) zero-dep RFC 6902 JSON Patch (atomic undo-stack rollback &amp; patch_unsafe), RFC 6901 JSO">
+  <link rel="canonical" href="https://blood-libs.github.io/json-patch/">
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Blood-Libs">
+  <meta property="og:title" content="json-patch | Blood-Libs Pure Blood Library">
+  <meta property="og:description" content="json-patch (v0.1.0): Pure-Blood (caps: [], 0 unsafe, freestanding wasm32) zero-dep RFC 6902 JSON Patch (atomic undo-stack rollback &amp; patch_unsafe), RFC 6901 JSO">
+  <meta property="og:url" content="https://blood-libs.github.io/json-patch/">
+  <meta name="twitter:card" content="summary">
+  <meta name="twitter:title" content="json-patch | Blood-Libs Pure Blood Library">
+  <meta name="twitter:description" content="json-patch (v0.1.0): Pure-Blood (caps: [], 0 unsafe, freestanding wasm32) zero-dep RFC 6902 JSON Patch (atomic undo-stack rollback &amp; patch_unsafe), RFC 6901 JSO">
+  <script>(function(){try{var t=localStorage.getItem("blood-libs-theme");if(!t){t=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";}document.documentElement.setAttribute("data-theme",t);}catch(e){}})();</script>
+  <link rel="stylesheet" href="./style.css">
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareSourceCode", "name": "json-patch", "description": "Pure-Blood (caps: [], 0 unsafe, freestanding wasm32) zero-dep RFC 6902 JSON Patch (atomic undo-stack rollback & patch_unsafe), RFC 6901 JSON Pointer, RFC 7396 Merge Patch & structural JSON Diff: @budget(max_heap_allocs: 0) & json-patch 6.0.0 parity", "version": "v0.1.0", "programmingLanguage": "Blood", "codeRepository": "https://github.com/Blood-Libs/json-patch", "url": "https://blood-libs.github.io/json-patch/", "license": "https://opensource.org/licenses/MIT", "keywords": ["blood", "blood-lang", "json-diff", "json-patch", "json-pointer", "rfc6901", "rfc6902", "rfc7396", "wasm32", "zero-alloc"], "dateModified": "2026-12-31"}</script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div id="live-status" class="sr-only" aria-live="polite"></div>
+  <header class="site-header">
+    <div class="container header-inner">
+      <div class="brand-group">
+        <a class="brand" href="../"><svg class="brand-mark" viewBox="0 0 32 32" width="22" height="22" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#161513"/><path d="M16 5.5 L24.5 17.5 A8.8 8.8 0 1 1 7.5 17.5 Z" fill="#9E1B24"/><path d="M16 5.5 L24.5 17.5 A8.8 8.8 0 0 1 16 26.3 Z" fill="#C9333E"/><path d="M16 11 L20 17.2 A4.2 4.2 0 0 1 16 21.8 Z" fill="#F7F6F3" fill-opacity="0.22"/></svg><span>Blood-Libs</span></a>
+        <span class="crumb-sep" aria-hidden="true">/</span><span class="crumb-current">json-patch</span>
+      </div>
+      <nav class="site-nav" id="site-nav" aria-label="Primary">
+        <a href="#install">Install</a><a href="#benchmarks">Benchmarks</a><a href="#documentation">Docs</a><a href="#api">API</a><a href="#changelog">Changelog</a><a href="https://github.com/Blood-Libs/json-patch" rel="noopener">GitHub</a>
+      </nav>
+      <div class="header-actions">
+        <button type="button" class="icon-btn" id="theme-toggle" aria-label="Switch to dark theme">
+          <span class="theme-label">Dark</span>
+        </button>
+        <button type="button" class="icon-btn menu-toggle" id="menu-toggle" aria-expanded="false" aria-controls="site-nav" aria-label="Toggle navigation menu">
+          Menu
+        </button>
+      </div>
+    </div>
+  </header>
+  <main id="main">
+    
+    <section class="masthead">
+      <div class="container">
+        <h1>json-patch</h1>
+        <p class="masthead-sub">Pure-Blood (caps: [], 0 unsafe, freestanding wasm32) zero-dep RFC 6902 JSON Patch (atomic undo-stack rollback &amp; patch_unsafe), RFC 6901 JSON Pointer, RFC 7396 Merge Patch &amp; structural JSON Diff: @budget(max_heap_allocs: 0) &amp; json-patch 6.0.0 parity</p>
+        <div class="meta-line"><span>Version <strong class="mono">v0.1.0</strong></span><span>License <strong>MIT</strong></span><span>Purity <strong class="mono">caps: []</strong>, 0 unsafe</span><span>Target <strong class="mono">wasm32-unknown-unknown</strong></span><span>Tests <strong class="tnum">50/50 native passed</strong> (1.75s)</span><span>Upstream <strong>json-patch 6.0.0</strong></span></div>
+        <div class="cta-row">
+          <a class="btn-primary" href="https://github.com/Blood-Libs/json-patch" rel="noopener">View source on GitHub</a>
+          <a class="btn-quiet" href="https://github.com/Blood-Libs/json-patch/releases/tag/v0.1.0" rel="noopener">Release v0.1.0</a>
+          <a class="btn-quiet" href="../benchmarks/">All benchmarks</a>
+        </div>
+      </div>
+    </section>
+
+    <div class="container">
+      <section class="section" id="install">
+        <h2>Install</h2>
+        <p class="section-lead">Requires Blood <span class="mono">v0.0.26</span>. Core library declares <span class="mono">caps: []</span> and uses zero <span class="mono">unsafe</span> blocks.</p>
+        <div class="install-grid">
+          <div class="copy-block">
+            <div class="copy-head">
+              <span class="mono">CLI (blood pkg add)</span>
+              <button type="button" class="copy-btn" data-copy="install-cmd" aria-label="Copy install command">Copy</button>
+            </div>
+            <pre><code id="install-cmd"><span class="tok-kw">blood</span> <span class="tok-kw">pkg</span> <span class="tok-kw">add</span> github:Blood-Libs/json-patch@v0.1.0 --name json_patch</code></pre>
+          </div>
+          <div class="copy-block">
+            <div class="copy-head">
+              <span class="mono">package.blood</span>
+              <button type="button" class="copy-btn" data-copy="pkg-blood-snip" aria-label="Copy package.blood snippet">Copy</button>
+            </div>
+            <pre><code id="pkg-blood-snip"><span class="tok-kw">Package</span> {
+    name: <span class="tok-str">&quot;my_app&quot;</span>
+    src: <span class="tok-str">&quot;.&quot;</span>
+    deps: [<span class="tok-kw">Dep</span> { name: <span class="tok-str">&quot;json_patch&quot;</span>, caps: [] }]
+    caps: []
+}</code></pre>
+          </div>
+        </div>
+      </section>
+
+      
+        <section class="section" id="benchmarks">
+          <h2>Benchmarks vs Rust 1.101</h2>
+          <p class="section-lead">Measured on AMD Ryzen 9 9950X3D (Ubuntu 24.04, Blood v0.0.26, rustc 1.101.0) with deterministic fixtures and exact FNV-1a parity checksums. Full suite in <a href="../benchmarks/">Blood-Libs Benchmarks</a>.</p>
+          <div class="bench-grid">
+            <div class="bench-panel">
+              <div class="bench-panel-head">
+                <span class="bench-panel-title">Native x86_64 latency</span>
+                <span class="bench-verdict is-blood">Blood 1.57x faster</span>
+              </div>
+              <div class="bar-row"><span class="bar-label">Blood</span><div class="bar-track"><div class="bar-fill blood" style="width:63.8%"></div></div><span class="bar-val">1.183 ms</span></div>
+              <div class="bar-row"><span class="bar-label">Rust</span><div class="bar-track"><div class="bar-fill rust" style="width:100.0%"></div></div><span class="bar-val">1.855 ms</span></div>
+              <p class="bench-note">32 iters per sample, 15 ABBA rounds, lower is faster.</p>
+            </div>
+            
+            <div class="bench-panel">
+              <div class="bench-panel-head">
+                <span class="bench-panel-title">WASM32 freestanding (Node v22 V8)</span>
+                <span class="bench-verdict is-blood">Blood 1.34x faster</span>
+              </div>
+              <div class="bar-row"><span class="bar-label">Blood</span><div class="bar-track"><div class="bar-fill blood" style="width:74.4%"></div></div><span class="bar-val">1.745 ms</span></div>
+              <div class="bar-row"><span class="bar-label">Rust</span><div class="bar-track"><div class="bar-fill rust" style="width:100.0%"></div></div><span class="bar-val">2.345 ms</span></div>
+              <p class="bench-note">17 iters per sample, 0 host imports, lower is faster.</p>
+            </div>
+            <div class="bench-panel">
+              <div class="bench-panel-head">
+                <span class="bench-panel-title">Native ELF binary size</span>
+                <span class="bench-verdict is-blood">-33% vs Rust</span>
+              </div>
+              <div class="bar-row"><span class="bar-label">Blood</span><div class="bar-track"><div class="bar-fill blood" style="width:66.6%"></div></div><span class="bar-val">300.1 KiB</span></div>
+              <div class="bar-row"><span class="bar-label">Rust</span><div class="bar-track"><div class="bar-fill rust" style="width:100.0%"></div></div><span class="bar-val">450.5 KiB</span></div>
+              <p class="bench-note">WASM Oz gzip: <strong>59.8 KiB</strong> vs Rust 55.1 KiB (+8%)</p>
+            </div>
+            <div class="bench-panel">
+              <div class="bench-panel-head">
+                <span class="bench-panel-title">Native peak RSS</span>
+                <span class="bench-verdict is-blood">-20% vs Rust</span>
+              </div>
+              <div class="bar-row"><span class="bar-label">Blood</span><div class="bar-track"><div class="bar-fill blood" style="width:79.7%"></div></div><span class="bar-val">2700 KiB</span></div>
+              <div class="bar-row"><span class="bar-label">Rust</span><div class="bar-track"><div class="bar-fill rust" style="width:100.0%"></div></div><span class="bar-val">3388 KiB</span></div>
+              <p class="bench-note">Measured with default overflow traps enabled in Blood.</p>
+            </div>
+          </div>
+          
+          <div class="verify-box">
+            <div><span class="verify-label">Fixture size</span><span class="verify-val">307503 bytes</span></div>
+            <div><span class="verify-label">FNV-1a parity checksum</span><span class="verify-val">13619724068612278080</span></div>
+            <div><span class="verify-label">5x liveness scaling</span><span class="verify-val">Blood 5.03x / Rust 5.00x</span></div>
+            <div style="grid-column: 1 / -1;"><span class="verify-label">Fixture SHA-256</span><span class="verify-val">0e432cd029d98a37664eaf1105bc36f3c5ca5dfa784e3fa3fee291fabb604350</span></div>
+          </div>
+          <div class="caveat-box"><strong>Methodology note</strong><p><strong>Blood is 1.57× faster natively</strong> (<code>1.183 ms</code> vs <code>1.855 ms</code>) and <strong>Blood is 1.34× faster in WASM32</strong> (+8% <code>Oz</code> gz), with <code>0 unsafe</code>, <code>caps: []</code>, -33% native ELF, and -20% Peak RSS.</p></div>
+        </section>
+
+      <section class="section" id="documentation">
+        <h2>Documentation</h2>
+        <div class="prose"><p>Clean-room pure <strong>Blood <code>v0.0.26</code></strong> implementation of <strong>RFC 6902 JSON Patch</strong>, <strong>RFC 6901 JSON Pointer</strong>, <strong>RFC 7396 JSON Merge Patch</strong>, and <strong>structural JSON Diff</strong> with full semantic parity against <a href="https://github.com/idubrov/json-patch" rel="noopener"><code>idubrov/json-patch</code></a> (<code>json-patch 6.0.0</code>, <code>MIT/Apache-2.0</code>).</p>
+<h2 id="doc-capabilities-scope">Capabilities &amp; Scope<a class="heading-anchor" href="#doc-capabilities-scope" aria-label="Link to section">#</a></h2>
+<ul><li><strong>RFC 6901 JSON Pointer (<code>pointer.blood</code>):</strong></li><li>Strict pointer validation (<code>&quot;&quot;</code> or <code>&#x27;/&#x27;</code>-prefixed; rejects bare tokens and invalid <code>~</code> escapes such as <code>~</code> at EOF or <code>~2</code>).</li><li>Zero-allocation <code>PointerTokens</code> iterator and on-the-fly escaped segment comparator (<code>cmp_decoded_token</code>, <code>eq_decoded_token</code>) handling <code>~0</code> -&gt; <code>~</code> and <code>~1</code> -&gt; <code>/</code> in strict left-to-right order (<code>~01</code> -&gt; <code>~1</code>, never <code>/</code>).</li><li>Strict array index parsing (<code>&quot;0&quot;</code>, <code>[1-9][0-9]*</code> with <code>u64</code> overflow rejection, and <code>&quot;-&quot;</code> append token; rejects leading zeros <code>&quot;00&quot;</code>/<code>&quot;01&quot;</code>, signs <code>&quot;+0&quot;</code>/<code>&quot;-1&quot;</code>, and empty indices).</li><li>Token-boundary-aware <code>starts_with</code> and <code>is_proper_prefix_of</code> (<code>&quot;/a/b&quot;</code> starts with <code>&quot;/a&quot;</code>, while <code>&quot;/ab&quot;</code> does not).</li><li><code>PointerBuf.resolve</code> (zero-allocation read borrow) and <code>PointerBuf.resolve_mut</code> (in-place mutable visitor with zero subtree cloning).</li><li><strong>RFC 6902 JSON Patch (<code>patch.blood</code>):</strong></li><li>Full support for <code>add</code>, <code>remove</code>, <code>replace</code>, <code>move</code>, <code>copy</code>, and <code>test</code>.</li><li>Transactional atomic <code>patch(mut doc, p)</code>: records exact inverse undo entries (including <code>&quot;-&quot;</code> appends, array shifts, root replacements, and child-to-parent moves) and rolls back all earlier mutations on any error.</li><li>High-throughput <code>patch_unsafe(mut doc, p)</code> skipping undo recording when rollback is unnecessary.</li><li>Exact RFC 6902 <code>test</code> deep equality (<code>JsonValue.json_eq</code>), handling mathematical numeric equality across integer and floating-point representations (<code>1 == 1.0</code>, <code>0 == -0.0</code>, exact <code>u64</code>/<code>i64</code> vs <code>f64</code> boundary checks) with zero heap allocations.</li><li>Complete RFC 6902 JSON array parser (<code>Patch.parse</code> / <code>Patch.parse_bytes</code> / <code>Patch.from_json_value</code>) and canonical serializer (<code>Patch.to_json_string</code> / <code>Patch.write_json_into</code>), ignoring unrecognized operation members per RFC 6902 Section 4.</li><li><strong>RFC 7396 JSON Merge Patch (<code>merge.blood</code>):</strong></li><li>Exact recursive <code>merge(mut doc, patch_val)</code>: replaces non-object targets, deletes <code>null</code> keys, recursively merges nested objects, and strips nested <code>null</code> keys even in newly introduced sub-objects.</li><li><strong>Structural JSON Diff (<code>diff.blood</code>):</strong></li><li>Deterministic <code>diff(left, right) -&gt; Patch</code> matching <code>json-patch 6.0.0</code> operation-for-operation, reusing a single <code>std.bytes.Bytes</code> path buffer so identical subtrees allocate zero heap memory.</li><li><strong>Self-Contained JSON Value &amp; RFC 8259 Codec (<code>value.blood</code>, <code>json_codec.blood</code>):</strong></li><li>Exact 3-variant <code>JsonNumber</code> (<code>Uint(u64)</code>, <code>Int(i64)</code>, <code>Float(f64)</code>).</li><li>Hybrid <code>JsonObject</code> preserving deterministic ascending UTF-8 key order (matching <code>serde_json</code>&#x27;s <code>BTreeMap</code>): compact flat sorted <code>Vec&lt;JsonEntry&gt;</code> for objects up to 64 keys (1 allocation, cache-friendly binary search, zero-alloc escaped-token search of any length) automatically promoting to <code>std.BTreeMap&lt;str, JsonValue&gt;</code> above 64 keys for guaranteed <code>O(log N)</code> scaling.</li><li>Strict RFC 8259 parser (UTF-16 surrogate pair decoding, lone-surrogate rejection, no leading zeros or trailing commas, <code>MAX_JSON_DEPTH = 128</code> anti-DoS guard) and canonical compact serializer with <code>zmij</code>-compatible float formatting.</li><li><strong>Verified &amp; Fuzz-Hardened (<code>rfc_tests.blood</code>, <code>patch_diff_tests.blood</code>, <code>budget_property_tests.blood</code>):</strong></li><li>All RFC 6901 Section 5 examples, all 16 RFC 6902 Appendix A test vectors (<code>A.1</code>–<code>A.16</code>), all 15 RFC 7396 Appendix A test vectors (<code>A.1</code>–<code>A.15</code>), upstream <code>json-patch 6.0.0</code> unit tests, 4 <code>@budget(max_heap_allocs: 0)</code> zero-allocation proofs, and <code>std.Tape</code> property + zero-trap fuzz suites.</li></ul>
+<h2 id="doc-installation">Installation<a class="heading-anchor" href="#doc-installation" aria-label="Link to section">#</a></h2>
+<p>Add <code>json_patch</code> to your <code>package.blood</code>:</p>
+<div class="copy-block"><div class="copy-head"><span class="mono">blood</span><button type="button" class="copy-btn" data-copy="doc-code-1" aria-label="Copy blood snippet">Copy</button></div><pre><code id="doc-code-1"><span class="tok-kw">Package</span> {
+    name: <span class="tok-str">&quot;my_app&quot;</span>
+    src: <span class="tok-str">&quot;.&quot;</span>
+    deps: [
+        <span class="tok-kw">Dep</span> { name: <span class="tok-str">&quot;json_patch&quot;</span>, git: <span class="tok-str">&quot;https://github.com/Blood-Libs/json-patch&quot;</span>, tag: <span class="tok-str">&quot;v0.1.0&quot;</span>, caps: [] }
+    ]
+    caps: []
+}</code></pre></div>
+<h2 id="doc-quick-start">Quick Start<a class="heading-anchor" href="#doc-quick-start" aria-label="Link to section">#</a></h2>
+<h3 id="doc-rfc-6902-atomic-patch">RFC 6902 Atomic Patch<a class="heading-anchor" href="#doc-rfc-6902-atomic-patch" aria-label="Link to section">#</a></h3>
+<div class="copy-block"><div class="copy-head"><span class="mono">blood</span><button type="button" class="copy-btn" data-copy="doc-code-2" aria-label="Copy blood snippet">Copy</button></div><pre><code id="doc-code-2"><span class="tok-kw">let</span> doc: json_patch.JsonValue = json_patch.parse_json(
+    <span class="tok-str">&quot;[{\&quot;name\&quot;:\&quot;Andrew\&quot;},{\&quot;name\&quot;:\&quot;Maxim\&quot;}]&quot;</span>
+)?
+<span class="tok-kw">let</span> p: json_patch.Patch = json_patch.Patch.parse(<span class="tok-str">&quot;&quot;</span><span class="tok-str">&quot;
+[
+    {&quot;</span>op<span class="tok-str">&quot;: &quot;</span>test<span class="tok-str">&quot;, &quot;</span>path<span class="tok-str">&quot;: &quot;</span>/<span class="tok-num">0</span>/name<span class="tok-str">&quot;, &quot;</span>value<span class="tok-str">&quot;: &quot;</span>Andrew<span class="tok-str">&quot;},
+    {&quot;</span>op<span class="tok-str">&quot;: &quot;</span>add<span class="tok-str">&quot;, &quot;</span>path<span class="tok-str">&quot;: &quot;</span>/<span class="tok-num">0</span>/happy<span class="tok-str">&quot;, &quot;</span>value<span class="tok-str">&quot;: true}
+]
+&quot;</span><span class="tok-str">&quot;&quot;</span>)?
+
+json_patch.patch(<span class="tok-kw">mut</span> doc, p)?
+<span class="tok-com">// doc == [{&quot;happy&quot;:true,&quot;name&quot;:&quot;Andrew&quot;},{&quot;name&quot;:&quot;Maxim&quot;}]</span></code></pre></div>
+<h3 id="doc-rfc-7396-merge-patch">RFC 7396 Merge Patch<a class="heading-anchor" href="#doc-rfc-7396-merge-patch" aria-label="Link to section">#</a></h3>
+<div class="copy-block"><div class="copy-head"><span class="mono">blood</span><button type="button" class="copy-btn" data-copy="doc-code-3" aria-label="Copy blood snippet">Copy</button></div><pre><code id="doc-code-3"><span class="tok-kw">let</span> doc: json_patch.JsonValue = json_patch.parse_json(
+    <span class="tok-str">&quot;{\&quot;title\&quot;:\&quot;Goodbye!\&quot;,\&quot;author\&quot;:{\&quot;givenName\&quot;:\&quot;John\&quot;,\&quot;familyName\&quot;:\&quot;Doe\&quot;}}&quot;</span>
+)?
+<span class="tok-kw">let</span> mp: json_patch.JsonValue = json_patch.parse_json(
+    <span class="tok-str">&quot;{\&quot;title\&quot;:\&quot;Hello!\&quot;,\&quot;author\&quot;:{\&quot;familyName\&quot;:null}}&quot;</span>
+)?
+
+json_patch.merge(<span class="tok-kw">mut</span> doc, mp)
+<span class="tok-com">// doc == {&quot;author&quot;:{&quot;givenName&quot;:&quot;John&quot;},&quot;title&quot;:&quot;Hello!&quot;}</span></code></pre></div>
+<h3 id="doc-structural-diff-round-trip-apply">Structural Diff &amp; Round-Trip Apply<a class="heading-anchor" href="#doc-structural-diff-round-trip-apply" aria-label="Link to section">#</a></h3>
+<div class="copy-block"><div class="copy-head"><span class="mono">blood</span><button type="button" class="copy-btn" data-copy="doc-code-4" aria-label="Copy blood snippet">Copy</button></div><pre><code id="doc-code-4"><span class="tok-kw">let</span> left: json_patch.JsonValue = json_patch.parse_json(<span class="tok-str">&quot;{\&quot;a\&quot;:1,\&quot;b\&quot;:[10,20]}&quot;</span>)?
+<span class="tok-kw">let</span> right: json_patch.JsonValue = json_patch.parse_json(<span class="tok-str">&quot;{\&quot;a\&quot;:2,\&quot;b\&quot;:[10],\&quot;c\&quot;:true}&quot;</span>)?
+
+<span class="tok-kw">let</span> p: json_patch.Patch = json_patch.diff(left, right)
+<span class="tok-kw">let</span> out: json_patch.JsonValue = left.clone()
+json_patch.patch(<span class="tok-kw">mut</span> out, p)?
+<span class="tok-kw">assert</span> out == right</code></pre></div>
+<h3 id="doc-zero-allocation-rfc-6901-pointer-resolution-in-place-mutation">Zero-Allocation RFC 6901 Pointer Resolution &amp; In-Place Mutation<a class="heading-anchor" href="#doc-zero-allocation-rfc-6901-pointer-resolution-in-place-mutation" aria-label="Link to section">#</a></h3>
+<div class="copy-block"><div class="copy-head"><span class="mono">blood</span><button type="button" class="copy-btn" data-copy="doc-code-5" aria-label="Copy blood snippet">Copy</button></div><pre><code id="doc-code-5"><span class="tok-kw">let</span> doc: json_patch.JsonValue = json_patch.parse_json(<span class="tok-str">&quot;{\&quot;a/b\&quot;:{\&quot;m~n\&quot;:[10,20]}}&quot;</span>)?
+<span class="tok-kw">let</span> ptr: json_patch.PointerBuf = json_patch.PointerBuf.parse(<span class="tok-str">&quot;/a~1b/m~0n/1&quot;</span>)?
+
+<span class="tok-com">// Zero heap allocations (`@budget(max_heap_allocs: 0)`):</span>
+<span class="tok-kw">let</span> .Some(v) = ptr.resolve(doc) <span class="tok-kw">else</span> { <span class="tok-kw">return</span> }
+<span class="tok-kw">assert</span> v.as_u64() == .Some(<span class="tok-num">20u64</span>)
+
+<span class="tok-com">// Mutate in place without cloning ancestors or subtrees:</span>
+<span class="tok-kw">let</span> _ = ptr.resolve_mut(<span class="tok-kw">mut</span> doc) { <span class="tok-kw">mut</span> slot =&gt; slot = json_patch.JsonValue.from_u64(<span class="tok-num">99u64</span>) }</code></pre></div>
+<h2 id="doc-parity-coverage-vs-upstream-json-patch-600">Parity &amp; Coverage vs Upstream <code>json-patch 6.0.0</code><a class="heading-anchor" href="#doc-parity-coverage-vs-upstream-json-patch-600" aria-label="Link to section">#</a></h2>
+<div class="table-wrap"><table><thead><tr><th>Capability</th><th>Upstream <code>json-patch 6.0.0</code></th><th><code>json_patch</code> <code>v0.1.0</code></th></tr></thead><tbody><tr><td>RFC 6901 Pointer validation, <code>~0</code>/<code>~1</code> escapes, array indices</td><td>Yes (<code>jsonptr 0.8.2</code>)</td><td>Yes (<code>PointerBuf</code>, <code>PointerTokens</code>, <code>parse_array_index</code>)</td></tr><tr><td>RFC 6901 <code>resolve</code> / <code>resolve_mut</code></td><td>Yes (<code>Value::pointer</code> / <code>pointer_mut</code>)</td><td>Yes (<code>PointerBuf.resolve</code> zero-alloc + <code>resolve_mut</code> callback)</td></tr><tr><td>RFC 6902 <code>add</code>, <code>remove</code>, <code>replace</code>, <code>move</code>, <code>copy</code>, <code>test</code></td><td>Yes</td><td>Yes (full A.1–A.16 parity)</td></tr><tr><td>Atomic <code>patch</code> with inverse undo-stack rollback</td><td>Yes</td><td>Yes</td></tr><tr><td>Non-transactional hot-path <code>patch_unsafe</code></td><td>Yes</td><td>Yes</td></tr><tr><td>RFC 6902 <code>test</code> cross-type numeric equality (<code>1 == 1.0</code>, <code>0 == -0.0</code>)</td><td>Yes</td><td>Yes (exact <code>u64</code>/<code>i64</code>/<code>f64</code> boundary parity)</td></tr><tr><td>RFC 7396 JSON Merge Patch (<code>merge</code>)</td><td>Yes</td><td>Yes (full A.1–A.15 parity)</td></tr><tr><td>Structural JSON Diff (<code>diff</code>)</td><td>Yes</td><td>Yes (exact operation-for-operation parity)</td></tr><tr><td>JSON Patch serialization / deserialization</td><td>Yes (<code>serde_json</code>)</td><td>Yes (<code>Patch.parse</code> / <code>Patch.to_json_string</code> / <code>to_json_value</code>)</td></tr><tr><td>Zero-alloc pointer scan, lookup &amp; <code>test</code> (<code>@budget(max_heap_allocs: 0)</code>)</td><td>Partial (allocates <code>Cow::Owned</code> on escaped lookup)</td><td>Yes (proven <code>@budget(max_heap_allocs: 0)</code>)</td></tr><tr><td>Optional OpenAPI / JSON Schema derives (<code>schemars</code>, <code>utoipa</code>)</td><td>Optional Cargo features</td><td>Not included (core zero-dep library)</td></tr><tr><td>Freestanding <code>wasm32-unknown-unknown</code> (<code>0</code> host imports)</td><td>Yes</td><td>Yes (<code>caps: []</code>, <code>0 unsafe</code>)</td></tr></tbody></table></div>
+<h2 id="doc-known-limitations">Known Limitations<a class="heading-anchor" href="#doc-known-limitations" aria-label="Link to section">#</a></h2>
+<ul><li><strong>Schema derive integrations (<code>schemars</code> / <code>utoipa</code>):</strong> Rust-ecosystem JSON Schema / OpenAPI derive crates are outside the scope of this zero-dependency pure Blood core.</li><li><strong>Large-object long escaped token lookup:</strong> On <code>JsonObject</code>s that have promoted past 64 keys into <code>std.BTreeMap&lt;str, JsonValue&gt;</code>, resolving a pointer segment that contains <code>~0</code>/<code>~1</code> escapes AND exceeds Blood&#x27;s 23-byte inline string length allocates one decoded key string for B-tree lookup; unescaped tokens of any length, escaped tokens &lt;= 23 bytes, and all lookups on <code>&lt;= 64</code>-key objects perform zero heap allocations.</li><li><strong>Arbitrary-precision numbers:</strong> Like default <code>serde_json</code> (without <code>arbitrary_precision</code>), JSON numbers use exact 64-bit <code>Uint(u64)</code> / <code>Int(i64)</code> / finite IEEE-754 <code>Float(f64)</code>.</li></ul>
+<h2 id="doc-benchmarks-blood-v0026-pkg-v010-vs-rust-1101">Benchmarks (Blood <code>v0.0.26</code> / pkg <code>v0.1.0</code> vs Rust <code>1.101</code>)<a class="heading-anchor" href="#doc-benchmarks-blood-v0026-pkg-v010-vs-rust-1101" aria-label="Link to section">#</a></h2>
+<p>Measured on Linux x86_64 (AMD Ryzen 9 9950X3D, Ubuntu 24.04 Docker, Clang 18.1.3, LLD/<code>wasm-ld</code> 18.1.3, <code>rustc 1.101.0</code>, Node.js v22.24.0 V8, <code>wasm-opt</code> 108, <code>gzip -9 -n</code>) against <code>json-patch</code> 6.0.0 using identical fixtures, identical FNV-1a 64-bit output checksums (<code>13619724068612278080</code>), ABBA interleaving, and <code>5×</code> liveness gates. Full harness and all 330 libraries: <a href="../benchmarks/"><code>Blood-Libs/benchmarks</code></a>.</p>
+<p><strong>Workload:</strong> 324-json-patch Benchmark Workload (RFC 6902 Patch + Atomic Rollback + RFC 7396 Merge + Structural Diff)</p>
+<div class="table-wrap"><table><thead><tr><th>Metric</th><th class="num">Blood <code>v0.0.26</code> (<code>0 unsafe</code>)</th><th class="num">Rust <code>1.101</code> (<code>lto=fat</code>)</th><th>Comparison</th></tr></thead><tbody><tr><td><strong>Native x86_64 speed</strong> (median, 15 ABBA)</td><td class="num">1.183 ms/call</td><td class="num">1.855 ms/call</td><td><strong>Blood 1.57× faster</strong></td></tr><tr><td><strong>Native Peak RSS</strong> (<code>/usr/bin/time -v</code>)</td><td class="num">2700 KiB</td><td class="num">3388 KiB</td><td>-20%</td></tr><tr><td><strong>Native ELF binary</strong> (stripped release)</td><td class="num">300.1 KiB</td><td class="num">450.5 KiB</td><td>-33%</td></tr><tr><td><strong>Release build time</strong> (cold)</td><td class="num">2.9s</td><td class="num">12.1s</td><td>4.2× faster Blood build</td></tr><tr><td><strong>WASM32 speed</strong> (Node V8, 0 host imports)</td><td class="num">1.745 ms/call</td><td class="num">2.345 ms/call</td><td><strong>Blood 1.34× faster</strong></td></tr><tr><td><strong>WASM32 <code>speed</code> size</strong> (raw / <code>gzip -9 -n</code>)</td><td class="num">182.9 KiB / <strong>72.5 KiB</strong></td><td class="num">194.4 KiB / 75.1 KiB</td><td>-3% gzip</td></tr><tr><td><strong>WASM32 <code>size + wasm-opt -Oz</code></strong> (raw / gz)</td><td class="num">128.4 KiB / <strong>59.8 KiB</strong></td><td class="num">132.2 KiB / 55.1 KiB</td><td>+8% gzip</td></tr><tr><td><strong>Native LLVM test suite</strong> (<code>--engine native</code>)</td><td class="num"><code>ok listed=0 picked=50 executed=50 passed=50 failed=0 skipped=0 refused=0</code> (1.75s)</td><td class="num">—</td><td>0 failed, 0 refused</td></tr></tbody></table></div>
+<blockquote><p><strong>Honest note:</strong> <strong>Blood is 1.57× faster natively</strong> (<code>1.183 ms</code> vs <code>1.855 ms</code>) and <strong>Blood is 1.34× faster in WASM32</strong> (+8% <code>Oz</code> gz), with <code>0 unsafe</code>, <code>caps: []</code>, -33% native ELF, and -20% Peak RSS.</p></blockquote>
+<h2 id="doc-credits-license">Credits &amp; License<a class="heading-anchor" href="#doc-credits-license" aria-label="Link to section">#</a></h2>
+<ul><li>Licensed under the <strong>MIT License</strong> (see <a href="https://github.com/Blood-Libs/json-patch/blob/main/LICENSE" rel="noopener"><code>LICENSE</code></a>).</li><li>Upstream attribution and specification notes are documented in <a href="https://github.com/Blood-Libs/json-patch/blob/main/NOTICE.md" rel="noopener"><code>NOTICE.md</code></a>.</li></ul></div>
+      </section>
+
+      
+    <section class="section" id="api">
+      <h2>API &amp; Modules</h2>
+      <p class="section-lead">11 Blood files, 4,533 LOC, 20 public functions, and 24 public types/constants extracted directly from <span class="mono">main</span>.</p>
+      
+      <div class="toolbar">
+        <div class="field field-search">
+          <label for="mod-search">Filter modules and symbols</label>
+          <input id="mod-search" class="input" type="search" placeholder="Search file path, pub fn, struct, enum..." autocomplete="off">
+        </div>
+      </div>
+      <div class="results-bar">
+        <span id="mod-count">Showing 10 of 10 files</span>
+      </div>
+      <div class="module-list" id="mod-list">
+        <details class="module-row" data-search="diff.blood pub fn diff(left: jsonvalue, right: jsonvalue) -&gt; patch "><summary><span class="mod-file">diff.blood</span><span class="mod-meta mod-hide-sm">120 LOC</span><span class="mod-meta mod-hide-sm">0 types</span><span class="mod-meta">1 pub fn</span></summary><div class="mod-body"><p class="mod-group-label">Public functions</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> diff(left: JsonValue, right: JsonValue) -&gt; Patch</li></ul><p style="margin:0.75rem 0 0;font-size:0.8125rem;"><a href="https://github.com/Blood-Libs/json-patch/blob/main/diff.blood" rel="noopener">View diff.blood on GitHub</a></p></div></details><details class="module-row" data-search="error.blood  pub enum pointererrorkind pub struct pointererror pub enum jsonerrorkind pub struct jsonerror pub enum patcherrorkind pub struct patcherror"><summary><span class="mod-file">error.blood</span><span class="mod-meta mod-hide-sm">105 LOC</span><span class="mod-meta mod-hide-sm">6 types</span><span class="mod-meta">0 pub fn</span></summary><div class="mod-body"><p class="mod-group-label">Public types & constants</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">enum</span> PointerErrorKind</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> PointerError</li><li><span class="tok-kw">pub</span> <span class="tok-kw">enum</span> JsonErrorKind</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> JsonError</li><li><span class="tok-kw">pub</span> <span class="tok-kw">enum</span> PatchErrorKind</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> PatchError</li></ul><p style="margin:0.75rem 0 0;font-size:0.8125rem;"><a href="https://github.com/Blood-Libs/json-patch/blob/main/error.blood" rel="noopener">View error.blood on GitHub</a></p></div></details><details class="module-row" data-search="json_codec.blood pub fn push_json_f64(mut out: std.bytes.bytes, x: f64) pub fn parse_json_bytes(bytes: [u8]) -&gt; jsonvalue fails pub fn parse_json(text: str) -&gt; jsonvalue fails pub const max_json_depth"><summary><span class="mod-file">json_codec.blood</span><span class="mod-meta mod-hide-sm">374 LOC</span><span class="mod-meta mod-hide-sm">1 types</span><span class="mod-meta">3 pub fn</span></summary><div class="mod-body"><p class="mod-group-label">Public types & constants</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">const</span> MAX_JSON_DEPTH</li></ul><p class="mod-group-label">Public functions</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> push_json_f64(<span class="tok-kw">mut</span> out: std.bytes.<span class="tok-type">Bytes</span>, x: <span class="tok-type">f64</span>)</li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> parse_json_bytes(bytes: [<span class="tok-type">u8</span>]) -&gt; JsonValue <span class="tok-kw">fails</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> parse_json(text: <span class="tok-type">str</span>) -&gt; JsonValue <span class="tok-kw">fails</span></li></ul><p style="margin:0.75rem 0 0;font-size:0.8125rem;"><a href="https://github.com/Blood-Libs/json-patch/blob/main/json_codec.blood" rel="noopener">View json_codec.blood on GitHub</a></p></div></details><details class="module-row" data-search="merge.blood pub fn merge(mut doc: jsonvalue, patch_val: jsonvalue) "><summary><span class="mod-file">merge.blood</span><span class="mod-meta mod-hide-sm">68 LOC</span><span class="mod-meta mod-hide-sm">0 types</span><span class="mod-meta">1 pub fn</span></summary><div class="mod-body"><p class="mod-group-label">Public functions</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> merge(<span class="tok-kw">mut</span> doc: JsonValue, patch_val: JsonValue)</li></ul><p style="margin:0.75rem 0 0;font-size:0.8125rem;"><a href="https://github.com/Blood-Libs/json-patch/blob/main/merge.blood" rel="noopener">View merge.blood on GitHub</a></p></div></details><details class="module-row" data-search="patch.blood pub fn test_value(doc: jsonvalue, path: pointerbuf, expected: jsonvalue) pub fn patch(mut doc: jsonvalue, p: patch) pub fn patch_unsafe(mut doc: jsonvalue, p: patch) pub struct addoperation pub struct removeoperation pub struct replaceoperation pub struct moveoperation pub struct copyoperation pub struct testoperation pub enum patchoperation pub struct patch"><summary><span class="mod-file">patch.blood</span><span class="mod-meta mod-hide-sm">1047 LOC</span><span class="mod-meta mod-hide-sm">8 types</span><span class="mod-meta">3 pub fn</span></summary><div class="mod-body"><p class="mod-group-label">Public types & constants</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> AddOperation</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> RemoveOperation</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> ReplaceOperation</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> MoveOperation</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> CopyOperation</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> TestOperation</li><li><span class="tok-kw">pub</span> <span class="tok-kw">enum</span> PatchOperation</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> Patch</li></ul><p class="mod-group-label">Public functions</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> test_value(doc: JsonValue, path: PointerBuf, expected: JsonValue)</li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> patch(<span class="tok-kw">mut</span> doc: JsonValue, p: Patch)</li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> patch_unsafe(<span class="tok-kw">mut</span> doc: JsonValue, p: Patch)</li></ul><p style="margin:0.75rem 0 0;font-size:0.8125rem;"><a href="https://github.com/Blood-Libs/json-patch/blob/main/patch.blood" rel="noopener">View patch.blood on GitHub</a></p></div></details><details class="module-row" data-search="pointer.blood pub fn validate_pointer_bytes(bytes: [u8]) pub fn is_valid_pointer(s: str) -&gt; bool pub fn parse_array_index(token: [u8]) -&gt; arrayindex fails pub fn cmp_decoded_token(key: [u8], raw_token: [u8]) -&gt; ordering pub fn eq_decoded_token(key: [u8], raw_token: [u8]) -&gt; bool pub fn cmp_bytes(a: [u8], b: [u8]) -&gt; ordering pub fn decode_token_into(raw_token: [u8], mut out: std.bytes.bytes) pub fn decode_token(raw_token: [u8]) -&gt; str pub fn encode_token_into(key: [u8], mut out: std.bytes.bytes) pub fn encode_token(key: str) -&gt; str pub fn split_back_bytes(bytes: [u8]) -&gt; option&lt;splitback&gt; pub enum arrayindex pub struct tokenspan pub struct pointertokens pub struct pointerbuf pub struct splitback"><summary><span class="mod-file">pointer.blood</span><span class="mod-meta mod-hide-sm">561 LOC</span><span class="mod-meta mod-hide-sm">5 types</span><span class="mod-meta">11 pub fn</span></summary><div class="mod-body"><p class="mod-group-label">Public types & constants</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">enum</span> ArrayIndex</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> TokenSpan</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> PointerTokens</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> PointerBuf</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> SplitBack</li></ul><p class="mod-group-label">Public functions</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> validate_pointer_bytes(bytes: [<span class="tok-type">u8</span>])</li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> is_valid_pointer(s: <span class="tok-type">str</span>) -&gt; <span class="tok-type">bool</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> parse_array_index(token: [<span class="tok-type">u8</span>]) -&gt; ArrayIndex <span class="tok-kw">fails</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> cmp_decoded_token(key: [<span class="tok-type">u8</span>], raw_token: [<span class="tok-type">u8</span>]) -&gt; Ordering</li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> eq_decoded_token(key: [<span class="tok-type">u8</span>], raw_token: [<span class="tok-type">u8</span>]) -&gt; <span class="tok-type">bool</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> cmp_bytes(a: [<span class="tok-type">u8</span>], b: [<span class="tok-type">u8</span>]) -&gt; Ordering</li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> decode_token_into(raw_token: [<span class="tok-type">u8</span>], <span class="tok-kw">mut</span> out: std.bytes.<span class="tok-type">Bytes</span>)</li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> decode_token(raw_token: [<span class="tok-type">u8</span>]) -&gt; <span class="tok-type">str</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> encode_token_into(key: [<span class="tok-type">u8</span>], <span class="tok-kw">mut</span> out: std.bytes.<span class="tok-type">Bytes</span>)</li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> encode_token(key: <span class="tok-type">str</span>) -&gt; <span class="tok-type">str</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> split_back_bytes(bytes: [<span class="tok-type">u8</span>]) -&gt; <span class="tok-type">Option</span>&lt;SplitBack&gt;</li></ul><p style="margin:0.75rem 0 0;font-size:0.8125rem;"><a href="https://github.com/Blood-Libs/json-patch/blob/main/pointer.blood" rel="noopener">View pointer.blood on GitHub</a></p></div></details><details class="module-row" data-search="value.blood pub fn resolve_pointer(doc: jsonvalue, pointer: str) -&gt; option&lt;view jsonvalue&gt; from pub enum jsonnumber pub struct jsonentry pub struct jsonobject pub enum jsonvalue"><summary><span class="mod-file">value.blood</span><span class="mod-meta mod-hide-sm">940 LOC</span><span class="mod-meta mod-hide-sm">4 types</span><span class="mod-meta">1 pub fn</span></summary><div class="mod-body"><p class="mod-group-label">Public types & constants</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">enum</span> JsonNumber</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> JsonEntry</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> JsonObject</li><li><span class="tok-kw">pub</span> <span class="tok-kw">enum</span> JsonValue</li></ul><p class="mod-group-label">Public functions</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> resolve_pointer(doc: JsonValue, pointer: <span class="tok-type">str</span>) -&gt; <span class="tok-type">Option</span>&lt;view JsonValue&gt; from</li></ul><p style="margin:0.75rem 0 0;font-size:0.8125rem;"><a href="https://github.com/Blood-Libs/json-patch/blob/main/value.blood" rel="noopener">View value.blood on GitHub</a></p></div></details><details class="module-row" data-search="budget_property_tests.blood test suite"><summary><span class="mod-file">budget_property_tests.blood</span><span class="mod-meta mod-hide-sm">371 LOC</span><span class="mod-meta mod-hide-sm">Test suite</span><span class="mod-meta">0 tests</span></summary><div class="mod-body"><p style="margin:0;font-size:0.8125rem;">Verification test file. <a href="https://github.com/Blood-Libs/json-patch/blob/main/budget_property_tests.blood" rel="noopener">View budget_property_tests.blood on GitHub</a></p></div></details><details class="module-row" data-search="patch_diff_tests.blood test suite"><summary><span class="mod-file">patch_diff_tests.blood</span><span class="mod-meta mod-hide-sm">551 LOC</span><span class="mod-meta mod-hide-sm">Test suite</span><span class="mod-meta">0 tests</span></summary><div class="mod-body"><p style="margin:0;font-size:0.8125rem;">Verification test file. <a href="https://github.com/Blood-Libs/json-patch/blob/main/patch_diff_tests.blood" rel="noopener">View patch_diff_tests.blood on GitHub</a></p></div></details><details class="module-row" data-search="rfc_tests.blood test suite"><summary><span class="mod-file">rfc_tests.blood</span><span class="mod-meta mod-hide-sm">396 LOC</span><span class="mod-meta mod-hide-sm">Test suite</span><span class="mod-meta">0 tests</span></summary><div class="mod-body"><p style="margin:0;font-size:0.8125rem;">Verification test file. <a href="https://github.com/Blood-Libs/json-patch/blob/main/rfc_tests.blood" rel="noopener">View rfc_tests.blood on GitHub</a></p></div></details>
+      </div>
+    </section>
+
+      
+        <section class="section" id="changelog">
+          <h2>Changelog</h2>
+          <div class="prose"><p>All notable changes to <code>json_patch</code> (<code>Blood-Libs/json-patch</code>) are documented here.</p>
+<h2 id="chg-010---2026-12-31">[0.1.0] - 2026-12-31<a class="heading-anchor" href="#chg-010---2026-12-31" aria-label="Link to section">#</a></h2>
+<h3 id="chg-added">Added<a class="heading-anchor" href="#chg-added" aria-label="Link to section">#</a></h3>
+<ul><li><strong>RFC 6901 JSON Pointer (<code>pointer.blood</code>):</strong> <code>PointerBuf</code>, <code>PointerTokens</code>, <code>TokenSpan</code>, <code>ArrayIndex</code>, strict validation (<code>validate_pointer_bytes</code>, <code>is_valid_pointer</code>), strict array index parsing (<code>parse_array_index</code>), zero-allocation on-the-fly escaped-segment comparison (<code>cmp_decoded_token</code>, <code>eq_decoded_token</code>), token-boundary-aware <code>starts_with</code> / <code>is_proper_prefix_of</code>, and escape/unescape utilities (<code>encode_token</code>, <code>decode_token</code>).</li><li><strong>Self-Contained JSON Model &amp; RFC 8259 Codec (<code>value.blood</code>, <code>json_codec.blood</code>):</strong> <code>JsonValue</code>, <code>JsonNumber</code> (<code>Uint(u64)</code>, <code>Int(i64)</code>, <code>Float(f64)</code>), deterministic ascending-order <code>JsonObject</code> (compact sorted <code>Vec&lt;JsonEntry&gt;</code> up to 64 keys promoting automatically to <code>std.BTreeMap&lt;str, JsonValue&gt;</code>), zero-allocation <code>PointerBuf.resolve</code> / <code>resolve_pointer</code> / <code>JsonValue.pointer</code>, in-place <code>PointerBuf.resolve_mut</code> / <code>JsonValue.pointer_mut</code>, zero-allocation RFC 6902 deep value equality (<code>JsonValue.json_eq</code>), strict RFC 8259 parser (<code>parse_json</code>, <code>parse_json_bytes</code>, <code>MAX_JSON_DEPTH = 128</code>, strict lone-surrogate rejection), and canonical sorted-key serializer (<code>write_json_into</code>, <code>to_json_string</code>).</li><li><strong>RFC 6902 JSON Patch (<code>patch.blood</code>):</strong> <code>Patch</code>, <code>PatchOperation</code> (<code>Add</code>, <code>Remove</code>, <code>Replace</code>, <code>Move</code>, <code>Copy</code>, <code>Test</code>), <code>PatchError</code> / <code>PatchErrorKind</code>, JSON array parsing &amp; serialization (<code>Patch.parse</code>, <code>Patch.parse_bytes</code>, <code>Patch.from_json_value</code>, <code>Patch.to_json_value</code>, <code>Patch.to_json_string</code>), transactional atomic <code>patch</code> with inverse undo-stack rollback, and hot-path <code>patch_unsafe</code>.</li><li><strong>RFC 7396 JSON Merge Patch (<code>merge.blood</code>):</strong> Exact recursive <code>merge</code> implementation matching RFC 7396 and <code>json-patch 6.0.0</code>.</li><li><strong>Structural JSON Diff (<code>diff.blood</code>):</strong> Deterministic <code>diff</code> matching <code>json-patch 6.0.0</code> with reusable <code>std.bytes.Bytes</code> path buffer traversal.</li><li><strong>Verification Suite (<code>rfc_tests.blood</code>, <code>patch_diff_tests.blood</code>, <code>budget_property_tests.blood</code>):</strong> All RFC 6901 Section 5 examples, all 16 RFC 6902 Appendix A test vectors (<code>A.1</code>–<code>A.16</code>), all 15 RFC 7396 Appendix A test vectors (<code>A.1</code>–<code>A.15</code>), upstream <code>json-patch 6.0.0</code> unit tests, atomic rollback &amp; large-object BTreeMap promotion tests, 4 <code>@budget(max_heap_allocs: 0)</code> zero-alloc proofs, and <code>std.Tape</code> property + zero-trap fuzz suites.</li></ul></div>
+        </section>
+
+      <section class="section" id="related">
+        <h2>Related Packages</h2>
+        <p class="section-lead">Category: Data &amp; Serialization. Topics: blood, blood-lang, json-diff, json-patch, json-pointer, rfc6901, rfc6902, rfc7396, wasm32, zero-alloc.</p>
+        <div class="related-grid"><a class="pkg-card" href="../jsonpath/"><div class="pkg-card-top"><span class="pkg-name">jsonpath</span><span class="pkg-ver">v0.1.0</span></div><p class="pkg-desc">RFC 9535 JSONPath, RFC 9485 I-Regexp, RFC 6901 Pointer, RFC 6902 Patch/Diff &amp; RFC 7396 Merge Patch</p></a><a class="pkg-card" href="../jsonschema/"><div class="pkg-card-top"><span class="pkg-name">jsonschema</span><span class="pkg-ver">v0.2.0</span></div><p class="pkg-desc">Multi-draft JSON Schema validator (100% JSON-Schema-Test-Suite, Drafts 4-2020-12)</p></a><a class="pkg-card" href="../xlsx/"><div class="pkg-card-top"><span class="pkg-name">xlsx</span><span class="pkg-ver">v0.2.0</span></div><p class="pkg-desc">OOXML (.xlsx) spreadsheet reader and writer</p></a><a class="pkg-card" href="../kdl/"><div class="pkg-card-top"><span class="pkg-name">kdl</span><span class="pkg-ver">v0.1.0</span></div><p class="pkg-desc">KDL v2.0.0 &amp; v1.0.0 format-preserving parser, Int128 AST, serializer, autoformatter, and KQL query engine</p></a><a class="pkg-card" href="../ron/"><div class="pkg-card-top"><span class="pkg-name">ron</span><span class="pkg-ver">v0.1.0</span></div><p class="pkg-desc">Rusty Object Notation (RON) parser, 128-bit AST, extensions, compact/pretty serializer, and JSON bridge</p></a><a class="pkg-card" href="../bson/"><div class="pkg-card-top"><span class="pkg-name">bson</span><span class="pkg-ver">v0.1.0</span></div><p class="pkg-desc">BSON 1.1 codec, IEEE 754-2008 BID128 Decimal128, zero-alloc RawDocument reader, and MongoDB Extended JSON v2</p></a></div>
+        <nav class="pager" aria-label="Adjacent packages"><a href="../aws-sigv4/"><span class="pager-dir">Previous package</span><span class="pager-name">aws-sigv4</span></a><a class="next" href="../chacha20poly1305/"><span class="pager-dir">Next package</span><span class="pager-name">chacha20poly1305</span></a></nav>
+      </section>
+    </div>
+    
+  </main>
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div>
+        <strong>Blood-Libs</strong>: pure Blood (<span class="mono">caps: []</span>, 0 unsafe, freestanding <span class="mono">wasm32-unknown-unknown</span>) libraries.
+        <br>Updated 2027-01-01. Package license: MIT.
+      </div>
+      <div class="footer-links">
+        <a href="../">Catalog</a>
+        <a href="../benchmarks/" >Benchmarks</a>
+        <a href="./llms.txt">llms.txt</a>
+        <a href="https://github.com/Blood-Libs" rel="noopener">GitHub Org</a>
+      </div>
+    </div>
+  </footer>
+  <script src="./app.js" defer></script>
+</body>
+</html>
