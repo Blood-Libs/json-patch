@@ -26,3 +26,6 @@
 - `patch.blood` (1047 LOC, 3 pub fn, 8 pub types)
 - `pointer.blood` (561 LOC, 11 pub fn, 5 pub types)
 - `value.blood` (940 LOC, 1 pub fn, 4 pub types)
+
+## Funding & Maintenance
+Blood-Libs is maintained and sponsored by Nerd Ofertas (https://nerdofertas.com/sobre, https://nerdofertas.com/).
